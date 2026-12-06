@@ -69,7 +69,8 @@ describe("Drawer", () => {
     ).toHaveClass(
       "pointer-events-none",
       "fixed",
-      "inset-x-0",
+      "left-safe",
+      "right-safe",
       "bottom-0",
       "z-50",
       "h-[max(env(safe-area-inset-bottom),34px)]",

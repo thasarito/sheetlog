@@ -171,6 +171,8 @@ function PickerRoot<TType extends PickerValue>(props: PickerRootProps<TType>) {
       display: "flex",
       justifyContent: "center",
       overflow: "hidden",
+      // The wheel owns every touch that starts on it, so dragging it never pans an ancestor scroller.
+      touchAction: "none",
       maskImage:
         "linear-gradient(to top, transparent, transparent 5%, white 20%, white 80%, transparent 95%, transparent)",
       WebkitMaskImage:

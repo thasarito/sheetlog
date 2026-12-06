@@ -122,7 +122,7 @@ export function StepAmount({
         {customHeader ? (
           <div className="shrink-0">{customHeader}</div>
         ) : category ? (
-          <div className="flex shrink-0 items-center gap-3 border-b border-border/20 pt-4 pb-3">
+          <div className="amount-header flex shrink-0 items-center gap-3 border-b border-border/20 pt-4 pb-3">
             <button
               type="button"
               aria-label="Go back"
@@ -170,7 +170,7 @@ export function StepAmount({
             className="relative min-h-[160px] flex-1"
           >
             <div className="flex h-full min-h-0 flex-col">
-              <div className="flex min-h-[72px] flex-1 items-center justify-between px-4 py-3 text-4xl font-semibold text-foreground">
+              <div className="amount-display flex min-h-[72px] flex-1 items-center justify-between px-4 py-3 text-4xl font-semibold text-foreground">
                 <span>{amount ? amount : "0"}</span>
                 <CurrencyPicker
                   value={currency}
@@ -179,7 +179,7 @@ export function StepAmount({
                 />
               </div>
 
-              <div className="mt-4 grid shrink-0 grid-cols-2 gap-3">
+              <div className="amount-pickers mt-4 grid shrink-0 grid-cols-2 gap-3">
                 <InlinePicker
                   label={accountLabel}
                   value={account || null}
@@ -214,7 +214,7 @@ export function StepAmount({
             />
           </div>
 
-          <div className="relative z-20 shrink-0">
+          <div className="amount-note relative z-20 shrink-0">
             <TransactionNoteField
               value={note}
               onManualChange={(value) => setManualTransactionNote(form, value)}

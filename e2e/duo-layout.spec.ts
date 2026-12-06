@@ -125,3 +125,27 @@ test("the theme popup fits inside the settings pane at the wide breakpoint", asy
   if (!popupBox || !shellBox) throw new Error("Theme popup must be visible");
   expect(popupBox.x).toBeGreaterThanOrEqual(shellBox.x);
 });
+
+test("the amount step fits the cover display without scrolling", async ({ page }) => {
+  // The Duo cover display is 466x678. The installed app loses an 84px side rail and a 34px bottom inset
+  // (382x644 usable); Safari leaves 382x580.
+  for (const viewport of [{ width: 466, height: 678 }, { width: 382, height: 580 }]) {
+    await page.setViewportSize(viewport);
+    await page.goto("/e2e/duo-fixtures.html?screen=entry");
+    await page.getByRole("button", { name: /Dining Out/ }).click();
+    await page.getByRole("button", { name: "Done" }).click();
+    const amount = page.getByTestId("step-amount");
+    await expect(amount).toBeVisible();
+    expect(await amount.evaluate((element) => element.scrollHeight - element.clientHeight)).toBeLessThanOrEqual(0);
+    await expect(page.getByRole("button", { name: "Submit" })).toBeInViewport({ ratio: 1 });
+    await expect(page.getByLabel("Select currency")).toHaveCSS("touch-action", "none");
+  }
+});
+
+test("account setup shows its continue button on the cover display", async ({ page }) => {
+  // Usable area of the installed app on the Duo cover display.
+  await page.setViewportSize({ width: 382, height: 644 });
+  await page.goto("/e2e/duo-fixtures.html?screen=accounts");
+  await expect(page.getByRole("button", { name: "Continue" })).toBeInViewport({ ratio: 1 });
+  expect(await page.getByRole("main").evaluate((element) => element.scrollHeight - element.clientHeight)).toBeLessThanOrEqual(0);
+});

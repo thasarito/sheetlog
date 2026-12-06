@@ -95,7 +95,7 @@ const DrawerContent = React.forwardRef<
       {!contained ? (
         <div
           aria-hidden="true"
-          className="pointer-events-none fixed inset-x-0 bottom-0 z-50 h-[max(env(safe-area-inset-bottom),34px)] bg-card"
+          className="pointer-events-none fixed bottom-0 left-safe right-safe z-50 h-[max(env(safe-area-inset-bottom),34px)] bg-card"
           data-drawer-system-area-fill
         />
       ) : null}
@@ -104,7 +104,7 @@ const DrawerContent = React.forwardRef<
         className={cn(
           contained
             ? "absolute inset-x-0 bottom-0 z-50"
-            : "fixed inset-x-0 bottom-0 z-50",
+            : "fixed bottom-0 left-safe right-safe z-50",
           "mt-24 flex h-auto flex-col rounded-t-[28px] border border-border bg-card",
           className
         )}

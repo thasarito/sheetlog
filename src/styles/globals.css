@@ -17,6 +17,14 @@ body {
   @apply antialiased;
 }
 
+/* Modal scroll locking rewrites the body padding from its margins, which drops the safe-area
+   padding and lets the page slide under the status bar or a side rail while a drawer is open. */
+html > body[data-scroll-locked] {
+  padding-top: env(safe-area-inset-top);
+  padding-right: env(safe-area-inset-right);
+  padding-left: env(safe-area-inset-left);
+}
+
 /* Counter iOS visual-viewport panning while the software keyboard is open. */
 html[data-transaction-viewport-panned="true"]
   main[data-testid="transaction-canvas"]:has([data-transaction-step="amount"]) {
@@ -70,7 +78,7 @@ html[data-transaction-compact-height="true"] [data-transaction-step="amount"] {
 }
 
 html[data-transaction-compact-height="true"] [data-step-amount-fields] {
-  flex: none;
+  flex: 1 0 auto;
 }
 
 /* Let the morphed analytics summary sit closer to the title reel as the sheet expands. */

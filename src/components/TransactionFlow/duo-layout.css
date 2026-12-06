@@ -14,15 +14,34 @@ main[data-testid="transaction-canvas"] {
   container: receipt / inline-size;
 }
 
+/* Short screens (iPhone Duo cover display, iPhone SE): tighten the vertical rhythm so the
+   whole amount step fits without scrolling. Scrolling stays as a fallback below ~560px. */
 @media (max-height: 700px) {
   [data-testid="step-amount"] {
     overflow-y: auto;
   }
 
   [data-step-amount-fields] {
-    min-height: 340px;
     flex: 1 0 auto;
     overflow: visible;
+  }
+
+  .amount-header {
+    padding-block: 8px;
+  }
+
+  .amount-display {
+    padding-block: 0;
+  }
+
+  .amount-pickers,
+  .amount-note > div:first-child {
+    margin-top: 8px;
+  }
+
+  .amount-actions {
+    gap: 12px;
+    padding-bottom: calc(env(safe-area-inset-bottom) + 8px);
   }
 
   [data-testid="amount-keypad"] {

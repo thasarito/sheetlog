@@ -27,7 +27,7 @@ export function OnboardingLayout({
   return (
     <div className={cn("flex h-full w-full flex-col bg-background", className)}>
       {/* Header */}
-      <header className="mx-auto flex w-full max-w-[720px] items-center gap-4 px-6 pt-12 pb-4">
+      <header className="mx-auto flex w-full max-w-[720px] items-center gap-4 px-6 pt-12 pb-4 [@media(max-height:700px)]:pt-6">
         <div className="flex-none">
           {onBack ? (
             <button
@@ -48,8 +48,8 @@ export function OnboardingLayout({
       </header>
 
       {/* Content */}
-      <main className="mx-auto flex w-full max-w-[720px] flex-1 flex-col overflow-y-auto px-8 py-6">
-        <div className="mb-8 text-center space-y-3">
+      <main className="mx-auto flex w-full max-w-[720px] flex-1 flex-col overflow-y-auto px-8 py-6 [@media(max-height:700px)]:py-4">
+        <div className="mb-8 text-center space-y-3 [@media(max-height:700px)]:mb-5">
           {/* Illustration placeholder or slot could go here */}
           <h1 className="text-2xl font-bold tracking-tight">{title}</h1>
           {subtitle && <p className="text-muted-foreground">{subtitle}</p>}
