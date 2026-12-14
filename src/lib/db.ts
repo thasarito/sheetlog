@@ -1,3 +1,4 @@
+import type { ReceiptKey, StoredReceipt } from "./receipts";
 import Dexie, { type Table } from 'dexie';
 import type {
   CachedTransactionRecord,
@@ -8,6 +9,7 @@ import type {
 } from './types';
 
 export class SheetLogDB extends Dexie {
+  receipts!: Table<StoredReceipt, ReceiptKey>;
   transactions!: Table<TransactionRecord, string>;
   settings!: Table<SettingRecord, string>;
   transactionHistory!: Table<CachedTransactionRecord, [string, string]>;
@@ -54,6 +56,10 @@ export class SheetLogDB extends Dexie {
         '[sheetId+id], sheetId, sheetRow, cachedAt, [sheetId+date]',
       transactionHistoryMeta: 'sheetId',
       exchangeRates: 'id, [base+quote+date], date, fetchedAt',
+    });
+    this.version(5).stores({
+      receipts:
+        '[userId+sheetId+transactionId+id], [userId+sheetId+transactionId], [userId+sheetId+status]',
     });
   }
 }

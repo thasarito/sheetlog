@@ -30,6 +30,8 @@ export type TransactionUpdateInput =
 
 export interface TransactionRecord extends TransactionInput {
   id: string;
+  /** Synced receipt files. Only the receipt uploader writes column O. */
+  receiptDriveIds?: string[];
   status: TransactionStatus;
   /** Durable request to remove this exact stable ID from Google Sheets. */
   deleteIntent?: boolean;

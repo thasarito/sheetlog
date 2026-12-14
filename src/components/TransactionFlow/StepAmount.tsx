@@ -36,6 +36,7 @@ type StepAmountProps = {
   customHeader?: React.ReactNode;
   optionalAmount?: boolean;
   noteHistory?: readonly TransactionRecord[];
+  receiptAction?: React.ReactNode;
   places?: PlaceNoteOptions;
   noteInputRef?: React.Ref<HTMLInputElement>;
   currencyLocked?: boolean;
@@ -60,6 +61,7 @@ export function StepAmount({
   customHeader,
   optionalAmount = false,
   noteHistory,
+  receiptAction,
   places,
   noteInputRef,
   currencyLocked = false,
@@ -229,6 +231,7 @@ export function StepAmount({
                 (amount || optionalAmount) && !isSubmitting && !isDeleting,
               )}
               inputRef={noteInputRef}
+              receiptAction={receiptAction}
               history={noteHistory && {
                 records: noteHistory,
                 onSelect: (note) => replaceTransactionNote(form, note.name, note.place),

@@ -1,9 +1,12 @@
+import { useContext } from 'react';
+import { ReceiptContext } from '../../app/providers/transactions/ReceiptContext';
 import { format, isSameDay, subDays } from 'date-fns';
 import { parseDate } from '../../lib/date-utils';
 import { canEditTransaction } from '../../lib/transactionHistory';
 import type { TransactionRecord } from '../../lib/types';
 import { cn } from '../../lib/utils';
 import { Skeleton } from '../ui/skeleton';
+import { ReceiptThumbnail } from './TransactionReceipts';
 import {
   formatTransactionBaseAmount,
   getTransactionBaseAmountAccessibleText,
@@ -201,6 +204,10 @@ export function TransactionHistoryRow({
   onSelect: (transaction: TransactionRecord) => void;
   baseAmount?: TransactionBaseAmountState;
 }) {
+  const receipts = useContext(ReceiptContext);
+  const hasReceipts = Boolean(
+    transaction.receiptDriveIds?.length || receipts?.localIds.has(transaction.id),
+  );
   const canEdit = canEditTransaction(transaction);
   const statusLabel = !canEdit
     ? 'Read only'
@@ -223,6 +230,7 @@ export function TransactionHistoryRow({
     statusLabel,
     amount,
     baseAmountAccessibleText,
+    hasReceipts ? "Receipts" : null,
   ]
     .filter(Boolean)
     .join(' ');
@@ -236,31 +244,34 @@ export function TransactionHistoryRow({
       className="grid w-full grid-cols-[42px_1fr_auto] items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm transition-colors active:bg-muted/60 disabled:cursor-default disabled:opacity-70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
     >
       <span className="text-xs font-medium tabular-nums text-muted-foreground">{time}</span>
-      <span className="flex min-w-0 flex-col">
-        <span className="truncate font-medium text-foreground">
-          {transaction.category}
-          {transaction.note ? (
-            <span className="ml-1 font-normal text-muted-foreground">
-              · {transaction.note}
-            </span>
-          ) : null}
-        </span>
-        <span className="flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground">
-          {transaction.account ? <span className="truncate">{transaction.account}</span> : null}
-          {statusLabel ? (
-            <>
-              {transaction.account ? <span aria-hidden="true">·</span> : null}
-              <span
-                className={cn(
-                  'whitespace-nowrap',
-                  canEdit && transaction.status === 'error' && 'text-danger',
-                  canEdit && transaction.status === 'pending' && 'text-warning',
-                )}
-              >
-                {statusLabel}
+      <span className="flex min-w-0 items-center">
+        {hasReceipts && <ReceiptThumbnail transaction={transaction} />}
+        <span className="flex min-w-0 flex-col">
+          <span className="truncate font-medium text-foreground">
+            {transaction.category}
+            {transaction.note ? (
+              <span className="ml-1 font-normal text-muted-foreground">
+                · {transaction.note}
               </span>
-            </>
-          ) : null}
+            ) : null}
+          </span>
+          <span className="flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground">
+            {transaction.account ? <span className="truncate">{transaction.account}</span> : null}
+            {statusLabel ? (
+              <>
+                {transaction.account ? <span aria-hidden="true">·</span> : null}
+                <span
+                  className={cn(
+                    'whitespace-nowrap',
+                    canEdit && transaction.status === 'error' && 'text-danger',
+                    canEdit && transaction.status === 'pending' && 'text-warning',
+                  )}
+                >
+                  {statusLabel}
+                </span>
+              </>
+            ) : null}
+          </span>
         </span>
       </span>
       <span className="flex flex-col items-end whitespace-nowrap tabular-nums">

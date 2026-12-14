@@ -14,6 +14,7 @@ import {
   TRANSACTION_HEADERS,
 } from "./transactionRows";
 import { QUICK_NOTE_HEADERS } from "./quickNoteSheet";
+import { isReceiptDriveId, parseReceiptLinks, receiptDriveUrl, receiptLinkCell } from "./receiptLinks";
 import { createCachedTransactionRecord } from "./transactionHistory";
 import type {
   AccountItem,
@@ -26,6 +27,10 @@ import type {
 
 const SHEET_NAME = "SheetLog_DB";
 const TAB_NAME = "Transactions";
+const RECEIPT_HEADER = "Receipts";
+const RECEIPT_COLUMN = 14; // O, zero-based
+const RECEIPT_COLUMN_CONFLICT =
+  "Transactions column O is already in use. Receipt links were not changed.";
 const ACCOUNT_TAB = "Account";
 const CATEGORY_TAB = "Category";
 const QUICK_NOTE_TAB = "Quick Note";
@@ -507,6 +512,131 @@ export async function updateRow(
   });
 }
 
+type SheetGrid = {
+  title: string;
+  sheetId: number;
+  gridProperties: { columnCount: number };
+};
+
+/** Read formulas literally so an apparently blank cell cannot hide user data. */
+async function readReceiptRanges(
+  accessToken: string,
+  spreadsheetId: string,
+  row: number,
+  transactionId: string,
+  receiptRange?: "O1" | "O1:O",
+) {
+  const params = new URLSearchParams({ valueRenderOption: "FORMULA" });
+  const target = receiptRange ? `K${row}:O${row}` : `K${row}`;
+  params.append("ranges", `${TAB_NAME}!${target}`);
+  if (receiptRange) params.append("ranges", `${TAB_NAME}!${receiptRange}`);
+  const data = await fetchWithAuth<{ valueRanges?: { values?: unknown[][] }[] }>(
+    `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values:batchGet?${params}`,
+    accessToken,
+  );
+  const [current, column] = data.valueRanges ?? [];
+  if (!current || (receiptRange && !column)) {
+    throw new Error("Could not verify the receipt column in Google Sheets");
+  }
+  const values = current.values?.[0] ?? [];
+  if (String(values[0] ?? "").trim() !== transactionId) {
+    throw new Error("Transaction moved in Google Sheets. Retry the receipt update.");
+  }
+  return { cell: values[4], column: column?.values ?? [] };
+}
+
+function receiptCellUpdate(sheetId: number, rowIndex: number, cell: object) {
+  return {
+    updateCells: {
+      start: { sheetId, rowIndex, columnIndex: RECEIPT_COLUMN },
+      rows: [{ values: [cell] }],
+      fields: "userEnteredValue,textFormatRuns",
+    },
+  };
+}
+
+/** Called under the sheet mutation lock, separately from A:N transaction writes. */
+export async function updateReceiptLinks(
+  accessToken: string,
+  spreadsheetId: string,
+  transactionId: string,
+  addIds: string[],
+  removeIds: string[],
+  assertOwnership?: () => Promise<void>,
+): Promise<string[]> {
+  if (!addIds.every(isReceiptDriveId) || !removeIds.every(isReceiptDriveId)) {
+    throw new Error("Invalid receipt file ID");
+  }
+  const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}`;
+  const [ids, metadata] = await Promise.all([
+    readTransactionIdMap(accessToken, spreadsheetId),
+    fetchWithAuth<{ sheets: { properties: SheetGrid }[] }>(
+      `${url}?fields=sheets(properties(sheetId,title,gridProperties(columnCount)))`,
+      accessToken,
+    ),
+  ]);
+  const row = ids.get(transactionId);
+  if (!row) throw new Error("Transaction not found in Google Sheets");
+  const tab = metadata.sheets.find(
+    ({ properties }) => properties.title === TAB_NAME,
+  )?.properties;
+  const width = tab?.gridProperties?.columnCount;
+  if (!tab || !width) throw new Error("Transactions sheet tab unavailable");
+  const hasColumn = width > RECEIPT_COLUMN;
+  const { cell, column } = await readReceiptRanges(
+    accessToken, spreadsheetId, row, transactionId, hasColumn ? "O1" : undefined,
+  );
+  const header = column[0]?.[0] ?? "";
+  const hasHeader = header === RECEIPT_HEADER;
+  const previous = parseReceiptLinks(cell);
+  // Removing a failed first upload is safe even when O belongs to the user.
+  // Retire the local unlink only if none of its links appear in the cell.
+  if (!addIds.length && !removeIds.some((id) => String(cell ?? "").includes(receiptDriveUrl(id)))) {
+    return previous ?? [];
+  }
+  if (!previous || (!hasHeader && (header !== "" || previous.length))) {
+    throw new Error(RECEIPT_COLUMN_CONFLICT);
+  }
+  const next = new Set(previous);
+  for (const id of addIds) next.add(id);
+  for (const id of removeIds) next.delete(id);
+  const merged = [...next];
+  if (previous.length === merged.length && previous.every((id, index) => id === merged[index])) {
+    return merged;
+  }
+
+  if (!hasHeader && hasColumn) {
+    // Only claim a previously unused column. Recheck K after the extra read.
+    const all = await readReceiptRanges(accessToken, spreadsheetId, row, transactionId, "O1:O");
+    if (all.column.some(([value]) => (value ?? "") !== "")) {
+      throw new Error(RECEIPT_COLUMN_CONFLICT);
+    }
+  }
+
+  const requests = [];
+  if (!hasColumn) {
+    requests.push({
+      appendDimension: {
+        sheetId: tab.sheetId,
+        dimension: "COLUMNS",
+        length: RECEIPT_COLUMN + 1 - width,
+      },
+    });
+  }
+  if (!hasHeader) {
+    requests.push(receiptCellUpdate(tab.sheetId, 0, {
+      userEnteredValue: { stringValue: RECEIPT_HEADER },
+    }));
+  }
+  requests.push(receiptCellUpdate(tab.sheetId, row - 1, receiptLinkCell(merged)));
+  await assertOwnership?.();
+  await fetchWithAuth(`${url}:batchUpdate`, accessToken, {
+    method: "POST",
+    body: JSON.stringify({ requests }),
+  });
+  return merged;
+}
+
 function parseRowFromRange(range: string): number | null {
   const match = range.match(/!A(\d+):/);
   if (!match) {
@@ -944,6 +1074,34 @@ export async function listFolders(
   return data.files ?? [];
 }
 
+async function readTransactionRows(
+  accessToken: string,
+  spreadsheetId: string,
+  startRow: number,
+  endRow: number,
+  signal?: AbortSignal,
+): Promise<unknown[][]> {
+  const read = async (endColumn: "N" | "O") => {
+    const range = `${TAB_NAME}!A${startRow}:${endColumn}${endRow}`;
+    const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${range}?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER`;
+    const data = await fetchWithAuth<{ values?: unknown[][] }>(url, accessToken, { signal });
+    return data.values ?? [];
+  };
+  try {
+    return await read("O");
+  } catch (error) {
+    // A manually trimmed grid can end at N. Never grow it during a read.
+    if (
+      error instanceof GoogleApiError &&
+      error.status === 400 &&
+      /exceeds grid limits/i.test(error.message)
+    ) {
+      return read("N");
+    }
+    throw error;
+  }
+}
+
 export async function getRecentTransactions(
   accessToken: string,
   spreadsheetId: string,
@@ -965,19 +1123,19 @@ export async function getRecentTransactions(
   // Data starts at row 2. Last row index is totalRows + 1.
   const lastRowIndex = totalRows + 1;
   const startRowIndex = Math.max(2, lastRowIndex - limit + 1);
-  const range = `${TAB_NAME}!A${startRowIndex}:N${lastRowIndex}`;
+  const rows = await readTransactionRows(
+    accessToken, spreadsheetId, startRowIndex, lastRowIndex,
+  );
 
-  // 3. Fetch the data
-  const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${range}?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER`;
-  const data = await fetchWithAuth<{ values?: unknown[][] }>(url, accessToken);
-  const rows = data.values ?? [];
-
-  // 4. Parse and reverse (newest first)
+  // 3. Parse and reverse (newest first)
   return rows
-    .map((row, index) => ({
-      ...parseTransactionRow(row, startRowIndex + index),
-      sheetId: spreadsheetId,
-    }))
+    .flatMap((row, index) => {
+      if (!rowHasTransactionData(row)) return [];
+      return [{
+        ...parseTransactionRow(row, startRowIndex + index),
+        sheetId: spreadsheetId,
+      }];
+    })
     .reverse();
 }
 
@@ -1033,7 +1191,8 @@ function transactionHistoryBoundaryMatches(
 
 function rowHasTransactionData(row: unknown[]): boolean {
   return row.some(
-    (value) =>
+    (value, index) =>
+      index < RECEIPT_COLUMN &&
       value !== null &&
       value !== undefined &&
       (typeof value !== "string" || value.trim().length > 0),
@@ -1059,14 +1218,10 @@ async function downloadTransactionHistorySnapshot(
 
   for (let startRow = 2; startRow <= sourceLastRow; startRow += chunkSize) {
     const endRow = Math.min(sourceLastRow, startRow + chunkSize - 1);
-    const range = `${TAB_NAME}!A${startRow}:N${endRow}`;
-    const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${range}?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER`;
-    const data = await fetchWithAuth<{ values?: unknown[][] }>(
-      url,
-      accessToken,
-      { signal: options.signal },
+    const rows = await readTransactionRows(
+      accessToken, spreadsheetId, startRow, endRow, options.signal,
     );
-    for (const [offset, row] of (data.values ?? []).entries()) {
+    for (const [offset, row] of rows.entries()) {
       if (!rowHasTransactionData(row)) {
         continue;
       }
@@ -1146,10 +1301,9 @@ export async function readTransactionById(
       return null;
     }
 
-    const range = `${TAB_NAME}!A${rowIndex}:N${rowIndex}`;
-    const url = `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${range}?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER`;
-    const data = await fetchWithAuth<{ values?: unknown[][] }>(url, accessToken);
-    const row = data.values?.[0];
+    const [row] = await readTransactionRows(
+      accessToken, spreadsheetId, rowIndex, rowIndex,
+    );
     if (!row) {
       continue;
     }

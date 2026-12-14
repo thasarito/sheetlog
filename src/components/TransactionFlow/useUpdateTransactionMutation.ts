@@ -1,3 +1,4 @@
+import type { ReceiptChanges } from "../../lib/receipts";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type {
   TransactionRecord,
@@ -22,14 +23,17 @@ export function useUpdateTransactionMutation() {
 
   return useMutation({
     networkMode: "always",
+    gcTime: 0,
     mutationFn: async ({
       id,
       input,
+      receipts,
     }: {
       id: string;
       input: TransactionUpdateInput;
+      receipts?: ReceiptChanges;
     }) => {
-      const record = await updateTransaction(id, input);
+      const record = await (receipts ? updateTransaction(id, input, receipts) : updateTransaction(id, input));
       if (!record) {
         throw new Error("Transaction no longer exists. Refresh and try again.");
       }

@@ -12,6 +12,8 @@ import { useEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { db } from "../../../lib/db";
 import { GoogleApiError } from "../../../lib/google";
+import { generateReceiptDriveId, uploadReceipt } from "../../../lib/receiptDrive";
+import { ReceiptStorageError } from "../../../lib/receipts";
 import { syncPendingTransactions } from "../../../lib/sync";
 import type {
   TransactionHistorySnapshot,
@@ -77,6 +79,7 @@ const googleMocks = vi.hoisted(() => {
     readTransactionById: vi.fn(),
     readTransactionIdMap: vi.fn(),
     updateRow: vi.fn(),
+    updateReceiptLinks: vi.fn(),
   };
 });
 
@@ -97,6 +100,12 @@ vi.mock("../../../lib/mock", () => ({
   readTransactionById: vi.fn(),
   readTransactionIdMap: vi.fn(),
   updateRow: vi.fn(),
+}));
+
+vi.mock("../../../lib/receiptDrive", async (original) => ({
+  ...await original<typeof import("../../../lib/receiptDrive")>(),
+  generateReceiptDriveId: vi.fn(),
+  uploadReceipt: vi.fn(),
 }));
 
 vi.mock("../../../lib/sync", () => ({
@@ -291,13 +300,90 @@ describe("TransactionsProvider", () => {
     vi.mocked(syncPendingTransactions).mockReset().mockResolvedValue(0);
     mutationContextState.value = null;
     await db.transactions.clear();
+    await db.receipts.clear();
     await db.settings.clear();
   });
 
   afterEach(async () => {
     vi.restoreAllMocks();
     await db.transactions.clear();
+    await db.receipts.clear();
     await db.settings.clear();
+  });
+
+  const attachments = {
+    userId: "user-a", sheetId: "sheet-a", removed: [],
+    added: [{
+      id: "bill", name: "bill.pdf", mimeType: "application/pdf",
+      blob: new Blob(["%PDF-1.4"], { type: "application/pdf" }),
+    }],
+  };
+
+  it("saves offline receipts separately and removes the files on undo", async () => {
+    const harness = createProviderHarness();
+    await act(async () => {
+      const record = await harness.getContext().addTransaction(input, attachments);
+      expect(record).not.toHaveProperty("receipts");
+      const [file] = await db.receipts.toArray();
+      expect(file).toMatchObject({
+        transactionId: record.id, userId: "user-a", sheetId: "sheet-a", status: "pending",
+      });
+      expect(file.blob).toBeDefined();
+      await harness.getContext().undoLast();
+    });
+    expect(await db.transactions.count()).toBe(0);
+    expect(await db.receipts.count()).toBe(0);
+    harness.rendered.unmount();
+    harness.queryClient.clear();
+  });
+
+  it("finishes logging before a slow Drive upload and links the exact transaction afterwards", async () => {
+    const uploading = deferred<void>();
+    vi.mocked(generateReceiptDriveId).mockResolvedValue("receipt-id");
+    vi.mocked(uploadReceipt).mockReturnValueOnce(uploading.promise);
+    googleMocks.updateReceiptLinks.mockResolvedValueOnce(["receipt-id"]);
+    vi.mocked(syncPendingTransactions).mockImplementation(async () => {
+      return db.transactions.where("status").equals("pending").modify({
+        status: "synced", sheetId: "sheet-a", sheetRow: 2, sheetRowValid: true,
+      });
+    });
+    providerState.isOnline = true;
+    const harness = createProviderHarness();
+    let id = "";
+    await act(async () => {
+      const record = await harness.getContext().addTransaction(input, attachments);
+      expect(record.status).toBe("synced");
+      id = record.id;
+    });
+    await waitFor(() => expect(uploadReceipt).toHaveBeenCalledOnce());
+    expect(googleMocks.updateReceiptLinks).not.toHaveBeenCalled();
+    await act(async () => { uploading.resolve(); });
+    await waitFor(async () => {
+      expect((await db.transactions.get(id))?.receiptDriveIds).toEqual(["receipt-id"]);
+    });
+    expect(googleMocks.updateReceiptLinks).toHaveBeenCalledWith(
+      "access-token", "sheet-a", id, ["receipt-id"], [], expect.any(Function),
+    );
+    expect((await db.receipts.toArray())[0].blob).toBeUndefined();
+    harness.rendered.unmount();
+    harness.queryClient.clear();
+  });
+
+  it("rolls back both create and edit on storage failure before touching Sheets", async () => {
+    const original = transaction("existing");
+    await db.transactions.put(original);
+    const harness = createProviderHarness();
+    vi.spyOn(db.receipts, "put").mockRejectedValue(new DOMException("Full", "QuotaExceededError"));
+    await act(async () => {
+      await expect(harness.getContext().addTransaction(input, attachments)).rejects.toBeInstanceOf(ReceiptStorageError);
+      await expect(harness.getContext().updateTransaction(original.id, { amount: 99 }, attachments))
+        .rejects.toBeInstanceOf(ReceiptStorageError);
+    });
+    expect(await db.transactions.toArray()).toEqual([original]);
+    expect(googleMocks.updateRow).not.toHaveBeenCalled();
+    expect(googleMocks.readTransactionIdMap).not.toHaveBeenCalled();
+    harness.rendered.unmount();
+    harness.queryClient.clear();
   });
 
   it("returns the exact created record and invalidates every transaction cache prefix", async () => {

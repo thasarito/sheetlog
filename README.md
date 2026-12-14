@@ -56,6 +56,35 @@ belong to the next signed-in account. After upgrading, an existing user may
 therefore need to select their Sheet once; subsequent selections are restored
 only for that verified account.
 
+## Receipt attachments
+
+Use the camera button beside the note when logging or editing a transaction.
+Attach up to 10 photos or PDFs. Photos up to 25 MB are processed on-device
+as JPEGs with a maximum long edge of 2048 pixels. Each stored file can be up
+to 5 MB. The picker supports cropping, replacement, preview and removal.
+Save the transaction to commit the changes.
+
+For Google workspaces, the existing `drive.file` permission lets SheetLog
+create a private **SheetLog Receipts** folder in My Drive. Keep
+`Transactions!O` empty for first use. SheetLog adds a Receipts header
+and stores one clickable Drive URL per line. An existing custom column
+blocks linking. Move its contents to an unused column and retry from
+the receipt picker. No extra backend credentials are needed.
+
+Files are queued in IndexedDB by account, Sheet and transaction ID. Uploads
+run independently once the transaction reaches Sheets. Reopen the app or
+reconnect to resume. After linking, the app keeps a thumbnail and file
+details locally. Full previews typically require connectivity. Unlinking,
+replacing, undoing or deleting an entry keeps uploaded originals in Drive.
+Local workspaces and mock mode store attachments only on this device.
+Clearing browser data removes local and pending files.
+
+Run the browser tests with
+`VITE_DEV_MODE=true npx playwright test e2e/receipt-attachments.spec.ts`.
+They supply test files to the camera picker. Before a production rollout,
+check the rear camera on a phone, then verify the folder permissions and
+open each link from a test Sheet with a real Google account.
+
 ## Development
 
 ```bash

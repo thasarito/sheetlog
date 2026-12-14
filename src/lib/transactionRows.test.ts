@@ -43,6 +43,31 @@ function legacyRowWith(index: number, value: unknown): unknown[] {
 }
 
 describe("transaction Sheet rows", () => {
+  it("reads canonical receipt URLs in order without serializing them into ordinary edits", () => {
+    const first = "https://drive.google.com/file/d/file_one/view";
+    const second = "https://drive.google.com/file/d/Second-2/view";
+    const record = parseTransactionRow(legacyRowWith(14, [first, second, first].join("\n")), 2);
+    expect(record.receiptDriveIds).toEqual(["file_one", "Second-2"]);
+    expect(serializeTransactionRow(record)).toHaveLength(14);
+    expect(serializeTransactionRowForUserEntered(record)).toHaveLength(14);
+  });
+
+  it.each([
+    undefined,
+    42,
+    "https://drive.google.com.evil.test/file/d/file/view",
+    "http://drive.google.com/file/d/file/view",
+    "https://drive.google.com/file/d/../view",
+    "https://drive.google.com/file/d/file/view?usp=sharing",
+    "https://drive.google.com/file/d/file/view\nother text",
+    "https://drive.google.com/file/d/file/view\r",
+    "=HYPERLINK(\"https://drive.google.com/file/d/file/view\")",
+  ])("ignores an unrelated or malformed O cell (%s)", (value) => {
+    const record = parseTransactionRow(legacyRowWith(14, value), 2);
+    expect(record.receiptDriveIds).toBeUndefined();
+    expect(record.sheetRowValid).toBe(true);
+  });
+
   it("keeps K/L stable and adds place metadata in M/N", () => {
     expect(TRANSACTION_HEADERS).toHaveLength(14);
     expect(TRANSACTION_HEADERS.slice(10)).toEqual([

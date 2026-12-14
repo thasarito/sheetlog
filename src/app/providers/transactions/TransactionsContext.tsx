@@ -1,4 +1,5 @@
 import { createContext, useContext } from "react";
+import type { ReceiptChanges } from "../../../lib/receipts";
 import type {
   RecentCategories,
   TransactionInput,
@@ -19,10 +20,11 @@ export interface TransactionsContextValue {
   lastSyncError: string | null;
   lastSyncErrorAt: string | null;
   lastSyncAt: string | null;
-  addTransaction: (input: TransactionInput) => Promise<TransactionRecord>;
+  addTransaction: (input: TransactionInput, receipts?: ReceiptChanges) => Promise<TransactionRecord>;
   updateTransaction: (
     id: string,
     input: TransactionUpdateInput,
+    receipts?: ReceiptChanges,
   ) => Promise<TransactionRecord | undefined>;
   deleteTransaction: (id: string) => Promise<UndoResult>;
   undoLast: () => Promise<UndoResult>;
