@@ -31,22 +31,20 @@ export function selectGooglePlace(
   form: TransactionFormApi,
   selection: ResolvedPlaceSelection,
 ) {
-  form.store.batch(() => {
-    form.setFieldValue("note", selection.displayName);
-    form.setFieldValue("place", {
-      provider: "google",
-      placeId: selection.placeId.trim(),
-    });
+  replaceTransactionNote(form, selection.displayName, {
+    provider: "google",
+    placeId: selection.placeId.trim(),
   });
 }
 
 export function replaceTransactionNote(
   form: TransactionFormApi,
   value: string,
+  place?: TransactionPlace,
 ) {
   form.store.batch(() => {
     form.setFieldValue("note", value);
-    form.setFieldValue("place", undefined);
+    form.setFieldValue("place", place);
   });
 }
 

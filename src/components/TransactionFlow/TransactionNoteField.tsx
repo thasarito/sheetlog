@@ -1,9 +1,10 @@
-import { FileText, MapPin, X } from "lucide-react";
+import { FileText, History, MapPin, X } from "lucide-react";
 import type React from "react";
 import {
   useCallback,
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -13,10 +14,17 @@ import {
   type PlaceSuggestion,
   formatPlaceDistance,
 } from "../../lib/googlePlaces";
+import type { TransactionRecord } from "../../lib/types";
 import { cn } from "../../lib/utils";
 import { NearbyPlaceChips } from "./NearbyPlaceChips";
 import { createPlaceSessionId } from "./placeSessionId";
 import type { ResolvedPlaceSelection } from "./transactionNoteForm";
+import {
+  buildExpenseNoteHistory,
+  type HistoricalNote,
+  matchExpenseNotes,
+  mergeNoteSuggestions,
+} from "./transactionNoteSuggestions";
 import { usePlaceAutocomplete } from "./usePlaceAutocomplete";
 
 export type PlaceNoteOptions = {
@@ -35,6 +43,10 @@ type TransactionNoteFieldProps = {
   onSubmit: () => void;
   canSubmit: boolean;
   inputRef?: React.Ref<HTMLInputElement>;
+  history?: {
+    records: readonly TransactionRecord[];
+    onSelect: (note: HistoricalNote) => void;
+  };
   places?: PlaceNoteOptions;
   searchOverlayTarget?: HTMLElement | null;
 };
@@ -47,6 +59,7 @@ export function TransactionNoteField({
   onSubmit,
   canSubmit,
   inputRef,
+  history,
   places,
   searchOverlayTarget,
 }: TransactionNoteFieldProps) {
@@ -61,7 +74,8 @@ export function TransactionNoteField({
   const activeRef = useRef(false);
   const [sessionId, setSessionId] = useState(createPlaceSessionId);
   const sessionIdRef = useRef(sessionId);
-  const [activeIndex, setActiveIndex] = useState(-1);
+  const [activeKey, setActiveKey] = useState<string | null>(null);
+  const activeOptionRef = useRef<HTMLButtonElement>(null);
   const locationLat = places?.locationBias?.lat;
   const locationLng = places?.locationBias?.lng;
   const previousQueryContextRef = useRef({
@@ -97,6 +111,26 @@ export function TransactionNoteField({
     sessionId,
     locationBias: places?.locationBias,
   });
+  const searchEnabled = placesEnabled || Boolean(history?.records.length);
+  const searching = active && value.trim().length >= 2;
+  const historyRecords = searching ? history?.records : undefined;
+  const notes = useMemo(
+    () => historyRecords && buildExpenseNoteHistory(historyRecords),
+    [historyRecords],
+  );
+  const historyMatches = useMemo(
+    () => notes ? matchExpenseNotes(notes, value) : [],
+    [notes, value],
+  );
+  const hasHistory = historyMatches.length > 0;
+  const options = mergeNoteSuggestions(
+    historyMatches,
+    placesEnabled ? autocomplete.suggestions : [],
+  );
+  // History and Places can arrive independently. Keep the highlighted result
+  // stable if new matches are inserted ahead of it.
+  const activeIndex = options.findIndex((option) => option.key === activeKey);
+  const activeOption = options[activeIndex];
 
   const focusInput = useCallback(() => {
     requestAnimationFrame(() => {
@@ -113,7 +147,7 @@ export function TransactionNoteField({
     activeRef.current = false;
     generationRef.current += 1;
     setActive(false);
-    setActiveIndex(-1);
+    setActiveKey(null);
     setSessionId(createPlaceSessionId());
   }, []);
 
@@ -132,7 +166,7 @@ export function TransactionNoteField({
 
   const handleManualChange = (nextValue: string) => {
     generationRef.current += 1;
-    setActiveIndex(-1);
+    setActiveKey(null);
     if (!nextValue.trim()) {
       onManualChange(nextValue);
       retireLifecycle(true);
@@ -151,30 +185,34 @@ export function TransactionNoteField({
   };
 
   const selectOption = async (
-    suggestion: PlaceSuggestion,
+    option: (typeof options)[number],
     dismissKeyboard = false,
   ) => {
-    const generation = generationRef.current;
-    const selectionSessionId = sessionId;
-    const selectionValue = value;
-    try {
-      const selection = await autocomplete.selectSuggestion(suggestion);
+    if (option.kind === "history") {
+      history?.onSelect(option.note);
+    } else {
+      const generation = generationRef.current;
+      let selection: ResolvedPlaceSelection;
+      try {
+        selection = await autocomplete.selectSuggestion(option.place);
+      } catch {
+        // The generic selection error remains available in the open popup.
+        return;
+      }
       if (
         !mountedRef.current ||
         generationRef.current !== generation ||
-        sessionIdRef.current !== selectionSessionId ||
-        valueRef.current !== selectionValue ||
+        sessionIdRef.current !== sessionId ||
+        valueRef.current !== value ||
         !placesEnabledRef.current
       ) {
         return;
       }
       onPlaceSelect(selection);
-      retireLifecycle(true);
-      if (dismissKeyboard) blurInput();
-      else focusInput();
-    } catch {
-      // The generic selection error remains available in the open popup.
     }
+    retireLifecycle(true);
+    if (dismissKeyboard) blurInput();
+    else focusInput();
   };
 
   const handleNearbySelect = (suggestion: PlaceSuggestion) => {
@@ -214,19 +252,18 @@ export function TransactionNoteField({
         locationLat,
         locationLng,
       };
-      setActiveIndex(-1);
+      setActiveKey(null);
     }
   }, [value, sessionId, locationLat, locationLng]);
 
   useEffect(() => {
-    setActiveIndex((index) =>
-      index >= autocomplete.suggestions.length ? -1 : index,
-    );
-  }, [autocomplete.suggestions.length]);
+    if (activeIndex < 0) setActiveKey(null);
+    else activeOptionRef.current?.scrollIntoView({ block: "nearest" });
+  }, [activeIndex]);
 
   useEffect(() => {
-    if (!placesEnabled && activeRef.current) retireLifecycle();
-  }, [placesEnabled, retireLifecycle]);
+    if (!searchEnabled && activeRef.current) retireLifecycle();
+  }, [searchEnabled, retireLifecycle]);
 
   useEffect(() => {
     if (!active) return;
@@ -241,24 +278,20 @@ export function TransactionNoteField({
       document.removeEventListener("pointerdown", handleOutsidePointer, true);
   }, [active, containsFieldUi, retireLifecycle]);
 
-  const popupOpen = Boolean(
-    placesEnabled &&
-      active &&
-      value.trim().length >= 2 &&
-      (autocomplete.isLoading ||
-        autocomplete.isError ||
-        autocomplete.selectionError ||
-        autocomplete.hasSearched),
+  const showPlaces = placesEnabled && (
+    autocomplete.isLoading ||
+    autocomplete.isError ||
+    Boolean(autocomplete.selectionError) ||
+    autocomplete.hasSearched
   );
-  const activeOption = autocomplete.suggestions[activeIndex];
+  const popupOpen = searching && (hasHistory || showPlaces);
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing) return;
     if (popupOpen && event.key === "Enter") {
       event.preventDefault();
-      const selectedOption = autocomplete.suggestions[activeIndex];
-      if (selectedOption && !autocomplete.isSelecting) {
-        void selectOption(selectedOption);
+      if (activeOption && (activeOption.kind === "history" || !autocomplete.isSelecting)) {
+        void selectOption(activeOption);
       }
       return;
     }
@@ -269,40 +302,48 @@ export function TransactionNoteField({
     }
     if (popupOpen && event.key === "ArrowDown") {
       event.preventDefault();
-      setActiveIndex((index) =>
-        Math.min(index + 1, autocomplete.suggestions.length - 1),
-      );
+      const next = Math.min(activeIndex + 1, options.length - 1);
+      setActiveKey(options[next]?.key ?? null);
       return;
     }
     if (popupOpen && event.key === "ArrowUp") {
       event.preventDefault();
-      setActiveIndex((index) =>
-        index < 0
-          ? autocomplete.suggestions.length - 1
-          : Math.max(index - 1, 0),
-      );
+      const next = activeIndex < 0 ? options.length - 1 : Math.max(activeIndex - 1, 0);
+      setActiveKey(options[next]?.key ?? null);
       return;
     }
     if (!popupOpen && event.key === "Enter" && canSubmit) onSubmit();
   };
 
-  let liveStatus = "";
-  if (popupOpen && autocomplete.isLoading) liveStatus = "Searching places";
-  else if (popupOpen && autocomplete.isError) {
-    liveStatus = "Couldn’t search places";
-  } else if (popupOpen && autocomplete.selectionError) {
-    liveStatus = "Couldn’t select that place";
-  } else if (popupOpen && autocomplete.suggestions.length === 0) {
-    liveStatus = "No places found";
-  } else if (popupOpen) {
-    liveStatus = `${autocomplete.suggestions.length} places found`;
+  const searchLabel = hasHistory ? "note search" : "place search";
+  let placeStatus = "";
+  if (placesEnabled && autocomplete.isLoading) placeStatus = "Searching places";
+  else if (placesEnabled && autocomplete.isError) {
+    placeStatus = "Couldn’t search places";
+  } else if (placesEnabled && autocomplete.selectionError) {
+    placeStatus = "Couldn’t select that place";
+  } else if (placesEnabled && options.length === 0) {
+    placeStatus = "No places found";
   }
+  const resultCount = hasHistory
+    ? `${options.length} suggestion${options.length === 1 ? "" : "s"} found`
+    : `${options.length} places found`;
+  const liveStatus = hasHistory && placeStatus
+    ? `${resultCount}. ${placeStatus}`
+    : placeStatus || resultCount;
 
-  const renderedOptions = autocomplete.suggestions.map((suggestion, index) => {
-    const distanceLabel = formatPlaceDistance(suggestion.distanceMeters);
+  const renderedOptions = options.map((option, index) => {
+    const fromHistory = option.kind === "history";
+    const Icon = fromHistory ? History : MapPin;
+    const name = fromHistory ? option.note.name : option.place.name;
+    const secondaryText = fromHistory
+      ? `History · ${option.note.category}`
+      : option.place.secondaryText;
+    const distanceLabel = formatPlaceDistance(option.distanceMeters);
     return (
       <button
-        key={suggestion.placeId}
+        key={option.key}
+        ref={index === activeIndex ? activeOptionRef : undefined}
         id={optionId(index)}
         type="button"
         role="option"
@@ -313,18 +354,18 @@ export function TransactionNoteField({
           index === activeIndex && "bg-muted text-foreground",
         )}
         onPointerDown={(event) => event.preventDefault()}
-        onClick={() => void selectOption(suggestion, true)}
+        onClick={() => void selectOption(option, true)}
       >
         <span className="flex size-8 shrink-0 items-center justify-center rounded-xl border border-border/30 bg-foreground/[0.03] text-muted-foreground">
-          <MapPin className="h-4 w-4" aria-hidden="true" />
+          <Icon className="h-4 w-4" aria-hidden="true" />
         </span>
         <span className="min-w-0 flex-1">
           <span className="block truncate font-medium text-foreground">
-            {suggestion.name}
+            {name}
           </span>
-          {suggestion.secondaryText ? (
+          {secondaryText ? (
             <span className="block truncate text-xs text-muted-foreground">
-              {suggestion.secondaryText}
+              {secondaryText}
             </span>
           ) : null}
         </span>
@@ -332,35 +373,27 @@ export function TransactionNoteField({
           <span
             className="shrink-0 whitespace-nowrap text-xs tabular-nums text-muted-foreground"
             title="Straight-line distance"
-            aria-label={`${distanceLabel} away, straight-line distance`}
           >
-            {distanceLabel}
+            {distanceLabel}<span className="sr-only"> away, straight-line distance</span>
           </span>
         ) : null}
       </button>
     );
   });
 
-  const renderedPopupState = autocomplete.isLoading ? (
-    <p className="pointer-events-auto flex min-h-20 items-center px-2 py-3 text-sm text-muted-foreground">
-      Searching places…
-    </p>
-  ) : autocomplete.isError ? (
-    <p className="pointer-events-auto flex min-h-20 items-center px-2 py-3 text-sm text-muted-foreground">
-      Couldn’t search places.
-    </p>
-  ) : autocomplete.suggestions.length === 0 ? (
-    <p className="pointer-events-auto flex min-h-20 items-center px-2 py-3 text-sm text-muted-foreground">
-      No places found.
-    </p>
-  ) : (
+  const renderedPopupState = (
     <>
-      {autocomplete.selectionError ? (
+      {placesEnabled && autocomplete.selectionError ? (
         <p className="pointer-events-auto min-h-11 px-2 py-2 text-sm text-muted-foreground">
           Couldn’t select that place. Choose it again or edit the note.
         </p>
       ) : null}
       {renderedOptions}
+      {placeStatus && !autocomplete.selectionError ? (
+        <p className="pointer-events-auto flex min-h-14 items-center px-2 py-3 text-sm text-muted-foreground">
+          {placeStatus}{autocomplete.isLoading ? "…" : "."}
+        </p>
+      ) : null}
     </>
   );
 
@@ -375,25 +408,25 @@ export function TransactionNoteField({
             <button
               type="button"
               tabIndex={-1}
-              aria-label="Dismiss place search"
+              aria-label={`Dismiss ${searchLabel}`}
               className="absolute inset-0 border-0 bg-transparent"
               onPointerDown={(event) => event.preventDefault()}
               onClick={dismissSearch}
             />
             <section
-              aria-label="Place search results"
+              aria-label={hasHistory ? "Note search results" : "Place search results"}
               className="pointer-events-none relative z-10 flex min-h-0 flex-1 flex-col"
             >
               <div className="pointer-events-auto flex min-h-11 shrink-0 items-center justify-between gap-3 border-b border-border/10 px-1">
                 <div className="flex min-w-0 items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">
-                  <span>Places</span>
+                  <span>{hasHistory ? "Suggestions" : "Places"}</span>
                   <span className="flex min-w-5 items-center justify-center rounded-full border border-primary/25 px-1.5 py-0.5 text-[9px] tracking-normal text-primary">
-                    {autocomplete.suggestions.length}
+                    {options.length}
                   </span>
                 </div>
                 <button
                   type="button"
-                  aria-label="Cancel place search"
+                  aria-label={`Cancel ${searchLabel}`}
                   className="min-h-11 rounded-full px-2 text-xs font-medium text-foreground/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                   onPointerDown={(event) => event.preventDefault()}
                   onClick={dismissSearch}
@@ -434,7 +467,7 @@ export function TransactionNoteField({
             ref={assignInputRef}
             type="text"
             aria-label="Transaction note"
-            {...(placesEnabled
+            {...(searchEnabled
               ? {
                   role: "combobox",
                   "aria-autocomplete": "list",
@@ -479,7 +512,7 @@ export function TransactionNoteField({
           ) : null}
         </div>
         <span className="sr-only" aria-live="polite" aria-atomic="true">
-          {liveStatus}
+          {popupOpen ? liveStatus : ""}
         </span>
         <div data-testid="nearby-place-slot" className="min-h-[42px]">
           {placesEnabled && value.trim() === "" ? (
