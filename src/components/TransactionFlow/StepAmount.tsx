@@ -7,8 +7,10 @@ import { Keypad } from "../Keypad";
 import { InlinePicker } from "../ui/inline-picker";
 import { FOR_OPTIONS } from "./constants";
 import { STORAGE_KEYS } from "../../lib/constants";
+import type { TransactionRecord } from "../../lib/types";
 import {
   clearTransactionNote,
+  replaceTransactionNote,
   selectGooglePlace,
   setManualTransactionNote,
 } from "./transactionNoteForm";
@@ -33,6 +35,7 @@ type StepAmountProps = {
   // Quick note mode props
   customHeader?: React.ReactNode;
   optionalAmount?: boolean;
+  noteHistory?: readonly TransactionRecord[];
   places?: PlaceNoteOptions;
   noteInputRef?: React.Ref<HTMLInputElement>;
   currencyLocked?: boolean;
@@ -56,6 +59,7 @@ export function StepAmount({
   submitLabel,
   customHeader,
   optionalAmount = false,
+  noteHistory,
   places,
   noteInputRef,
   currencyLocked = false,
@@ -225,6 +229,10 @@ export function StepAmount({
                 (amount || optionalAmount) && !isSubmitting && !isDeleting,
               )}
               inputRef={noteInputRef}
+              history={noteHistory && {
+                records: noteHistory,
+                onSelect: (note) => replaceTransactionNote(form, note.name, note.place),
+              }}
               places={places}
               searchOverlayTarget={searchOverlayTarget}
             />

@@ -306,16 +306,16 @@ export function TransactionFlow() {
                   : null
     : null;
   const placesMode: PlacesFlowMode = flowMode.kind;
-  const shouldFetchNearbyPlaces = isPlacesEligible({
+  const isNewExpenseEntry = isPlacesEligible({
     step,
     type,
     mode: placesMode,
     hasReceipt: step === 2 || receiptData !== null,
   });
   const canSearchPlaces =
-    shouldFetchNearbyPlaces && isOnline && hasGoogleMapsApiKey();
+    isNewExpenseEntry && isOnline && hasGoogleMapsApiKey();
   const nearbyPlaces = useNearbyPlaceSuggestions({
-    enabled: shouldFetchNearbyPlaces,
+    enabled: isNewExpenseEntry,
     isOnline,
     sessionId: placeSuggestionSessionId,
   });
@@ -1224,8 +1224,9 @@ export function TransactionFlow() {
                 }
           }
           submitLabel={flowMode.kind === "edit" ? "Save" : undefined}
+          noteHistory={isNewExpenseEntry ? analyticsSync.records : undefined}
           places={
-            shouldFetchNearbyPlaces
+            isNewExpenseEntry
               ? {
                   enabled: canSearchPlaces,
                   nearbySuggestions: nearbyPlaces.suggestions,

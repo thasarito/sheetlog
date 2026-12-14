@@ -28,6 +28,7 @@ const coffeeHouse = {
 const mocks = vi.hoisted(() => ({
   isOnline: true,
   hasMapsKey: true,
+  localTransactions: [] as TransactionRecord[],
   nearbySuggestions: [] as PlaceSuggestion[],
   nearbyCalls: [] as Array<{
     enabled: boolean;
@@ -119,6 +120,7 @@ vi.mock("../../lib/db", () => ({
     transactions: {
       get: mocks.dbGet,
       put: mocks.dbPut,
+      toArray: async () => mocks.localTransactions,
     },
   },
 }));
@@ -263,6 +265,15 @@ const editableExpense: TransactionRecord = {
   updatedAt: "2026-08-15T08:00:00",
 };
 
+const pastCoffee: TransactionRecord = {
+  ...editableExpense,
+  id: "past-coffee",
+  targetSheetId: "sheet-a",
+  targetUserId: "user-a",
+  account: "Bank",
+  note: "Coffee House breakfast",
+};
+
 const linkedReimbursement: TransactionRecord = {
   id: "reimbursement-1",
   type: "income",
@@ -368,6 +379,7 @@ beforeEach(() => {
   window.localStorage.clear();
   mocks.isOnline = true;
   mocks.hasMapsKey = true;
+  mocks.localTransactions = [];
   mocks.nearbySuggestions = [];
   mocks.nearbyCalls.length = 0;
   mocks.createSession.mockReset();
@@ -607,17 +619,19 @@ describe("TransactionFlow Places integration", () => {
     expect(mocks.createSession).not.toHaveBeenCalled();
   });
 
-  it("does not expose or load Places while editing an expense", async () => {
+  it("keeps saved notes and Places out of expense edits", async () => {
     const user = userEvent.setup();
+    mocks.localTransactions = [pastCoffee];
     renderFlow();
 
     await user.click(screen.getByRole("button", { name: "Edit expense" }));
 
-    expect(await screen.findByDisplayValue("Original note")).toBeVisible();
-    expect(
-      screen.getByRole("textbox", { name: "Transaction note" }),
-    ).toBeVisible();
+    const note = await screen.findByDisplayValue("Original note");
+    await user.clear(note);
+    await user.type(note, "coffee");
+    expect(screen.getByRole("textbox", { name: "Transaction note" })).toBe(note);
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
     expect(latestNearbyCall()).toMatchObject({ enabled: false, isOnline: true });
     expect(mocks.createSession).not.toHaveBeenCalled();
   });
@@ -638,6 +652,112 @@ describe("TransactionFlow Places integration", () => {
     ).toBeVisible();
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
     expect(mocks.createSession).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["offline", false, true],
+    ["without a Maps key", true, false],
+  ])("reuses a saved note and place %s", async (_label, isOnline, hasMapsKey) => {
+    mocks.isOnline = isOnline;
+    mocks.hasMapsKey = hasMapsKey;
+    mocks.localTransactions = [
+      pastCoffee,
+      { ...pastCoffee, id: "other", targetSheetId: "other", note: "Coffee elsewhere" },
+    ];
+    const user = userEvent.setup();
+    renderFlow();
+    await user.click(screen.getByRole("button", { name: "Start expense" }));
+    await user.click(screen.getByRole("button", { name: "2" }));
+    await user.click(screen.getByRole("button", { name: "Wallet" }));
+    const note = screen.getByLabelText("Transaction note");
+    await user.type(note, " c");
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+    await user.keyboard("o");
+    await screen.findByRole("option", { name: /Coffee House breakfast/ });
+    expect(screen.getAllByRole("option")).toHaveLength(1);
+    await user.keyboard("{ArrowDown}{Enter}");
+
+    expect(note).toHaveValue(pastCoffee.note);
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+    expect(mocks.createSession).not.toHaveBeenCalled();
+    expect(mocks.resolveSuggestion).not.toHaveBeenCalled();
+    expect(mocks.addMutation.mutateAsync).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Submit" }));
+    await waitFor(() => {
+      expect(mocks.addMutation.mutateAsync).toHaveBeenCalledWith(
+        expect.objectContaining({
+          amount: "2",
+          account: "Wallet",
+          note: pastCoffee.note,
+          place: pastCoffee.place,
+        }),
+      );
+    });
+  });
+
+  it("lists history before Places and clears a previously selected place for a plain note", async () => {
+    mocks.nearbySuggestions = [coffeeHouse];
+    mocks.localTransactions = [{ ...pastCoffee, place: undefined }];
+    const user = userEvent.setup();
+    renderFlow();
+    await user.click(screen.getByRole("button", { name: "Start expense" }));
+    await user.click(screen.getByRole("button", { name: "2" }));
+    await user.click(screen.getByRole("button", { name: "Wallet" }));
+    await user.click(screen.getByRole("button", { name: "Use Coffee House as note" }));
+    const note = screen.getByLabelText("Transaction note");
+    await user.type(note, " b");
+    await screen.findByRole("option", { name: /123 Main Street/ });
+    const [first] = screen.getAllByRole("option");
+    expect(first).toHaveTextContent("Coffee House breakfast");
+    await user.click(first);
+    expect(note).toHaveValue(pastCoffee.note);
+    expect(note).not.toHaveFocus();
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+    expect(mocks.resolveSuggestion).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Submit" }));
+    await waitFor(() => {
+      expect(mocks.addMutation.mutateAsync).toHaveBeenCalledWith(
+        expect.objectContaining({ note: pastCoffee.note, place: undefined }),
+      );
+    });
+  });
+
+  it("ignores a late Google place selection after picking a past note", async () => {
+    mocks.localTransactions = [pastCoffee];
+    const selection = deferred<string>();
+    const user = userEvent.setup();
+    renderFlow();
+    const note = await beginDeferredPlaceSelection(user, selection);
+    await user.click(screen.getByRole("option", { name: /Coffee House breakfast/ }));
+    await act(async () => selection.resolve("Stale Coffee House"));
+
+    expect(note).toHaveValue(pastCoffee.note);
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+  });
+
+  it("keeps a historical result selectable while Places loads and after it fails", async () => {
+    mocks.localTransactions = [pastCoffee];
+    const search = deferred<void>();
+    mocks.searchSuggestions.mockImplementationOnce(async () => {
+      await search.promise;
+      throw new Error("Places unavailable");
+    });
+    const user = userEvent.setup();
+    renderFlow();
+    await user.click(screen.getByRole("button", { name: "Start expense" }));
+    const note = screen.getByLabelText("Transaction note");
+    await user.type(note, "coffee");
+    const match = await screen.findByRole("option", { name: /Coffee House breakfast/ });
+    expect(match).toHaveTextContent("History · Coffee");
+    expect(screen.getByText("Searching places…")).toBeVisible();
+    await user.keyboard("{ArrowDown}");
+    search.resolve();
+    await screen.findByText("Couldn’t search places.");
+    expect(match).toHaveAttribute("aria-selected", "true");
+    await user.keyboard("{Enter}");
+    expect(note).toHaveValue(pastCoffee.note);
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+    expect(mocks.resolveSuggestion).not.toHaveBeenCalled();
   });
 
   it("starts after two characters, blurs after pointer selection, and does not search the selected name", async () => {
@@ -788,7 +908,7 @@ describe("TransactionFlow Places integration", () => {
     await user.click(screen.getByRole("button", { name: "2" }));
     await user.click(screen.getByRole("button", { name: "Wallet" }));
     await user.click(screen.getByRole("button", { name: "Submit" }));
-    await screen.findByText("Transaction Summary");
+    await screen.findByRole("region", { name: "Transaction summary" });
 
     await act(async () => selection.resolve("Stale Coffee House"));
 
