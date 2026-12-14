@@ -3,6 +3,14 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
 import { refreshTransactionHistoryInBackground } from "../../../components/TransactionFlow/refreshTransactionHistory";
 import { transactionQueryKeys } from "../../../components/TransactionFlow/transactionQueryKeys";
+import { ReceiptContext, useReceiptSync } from "./ReceiptContext";
+import {
+  clearTransactionReceipts,
+  deleteLocalTransaction,
+  type ReceiptChanges,
+  ReceiptStorageError,
+  saveReceiptChanges,
+} from "../../../lib/receipts";
 import { db } from "../../../lib/db";
 import {
   deleteRow as realDeleteRow,
@@ -288,6 +296,8 @@ export function TransactionsProvider({ children }: { children: React.ReactNode }
   const { sheetId, sheetTabId } = useWorkspace();
   const userId = userProfile?.id ?? null;
   const { isOnline } = useConnectivity();
+  const receiptContext = useReceiptSync(userId, sheetId, accessToken, isOnline);
+  const syncReceipts = receiptContext?.retry;
   const [state, dispatch] = useReducer(transactionsReducer, {
     queueCount: 0,
     recentCategories: DEFAULT_RECENTS,
@@ -436,6 +446,7 @@ export function TransactionsProvider({ children }: { children: React.ReactNode }
         });
       }
     } finally {
+      if (requestIsCurrent()) syncReceipts?.();
       try {
         await refreshStats();
       } finally {
@@ -447,7 +458,7 @@ export function TransactionsProvider({ children }: { children: React.ReactNode }
         }
       }
     }
-  }, [accessToken, sheetId, userId, refreshStats, invalidateTransactions, signOut]);
+  }, [accessToken, sheetId, userId, refreshStats, invalidateTransactions, signOut, syncReceipts]);
 
   const syncNow = useCallback(
     () => runExclusive(performSync),
@@ -469,7 +480,7 @@ export function TransactionsProvider({ children }: { children: React.ReactNode }
   );
 
   const addTransactionLocally = useCallback(
-    async (input: TransactionInput) => {
+    async (input: TransactionInput, receipts?: ReceiptChanges) => {
       const normalizedInput = normalizeTransactionInput(input);
       if (!sheetId) {
         throw new TransactionScopeError("No active Sheet workspace");
@@ -493,7 +504,14 @@ export function TransactionsProvider({ children }: { children: React.ReactNode }
         targetSheetId: sheetId,
         targetUserId: userId,
       };
-      await db.transactions.add(record);
+      if (receipts) {
+        await db.transaction("rw", db.transactions, db.receipts, async () => {
+          await db.transactions.add(record);
+          await saveReceiptChanges(record, receipts);
+        }).catch((cause) => { throw new ReceiptStorageError(cause); });
+      } else {
+        await db.transactions.add(record);
+      }
       await Promise.allSettled([
         refreshMutationState(),
         markRecentCategory(normalizedInput.type, normalizedInput.category),
@@ -510,8 +528,9 @@ export function TransactionsProvider({ children }: { children: React.ReactNode }
       now: string,
       expectedRevision?: TransactionRecord,
       authoritativeBase?: TransactionRecord,
+      receipts?: ReceiptChanges,
     ) =>
-      db.transaction("rw", db.transactions, async () => {
+      db.transaction("rw", db.transactions, db.receipts, async () => {
         const transaction = await db.transactions.get(id);
         if (!transaction) {
           return { kind: "missing" as const };
@@ -569,13 +588,14 @@ export function TransactionsProvider({ children }: { children: React.ReactNode }
         if (!nextPlaceIntent) delete queuedRecord.placeUpdateIntent;
         const localRecord = toLocalTransactionRecord(queuedRecord);
         await db.transactions.put(localRecord);
+        if (receipts) await saveReceiptChanges(localRecord, receipts);
         return { kind: "queued" as const, record: localRecord };
       }),
     [sheetId, userId],
   );
 
   const updateTransactionUnlocked = useCallback(
-    async (id: string, input: TransactionUpdateInput) => {
+    async (id: string, input: TransactionUpdateInput, receipts?: ReceiptChanges) => {
       const transaction = await db.transactions.get(id);
       if (!transaction) return;
       requireTransactionScope(transaction, sheetId, userId);
@@ -584,13 +604,18 @@ export function TransactionsProvider({ children }: { children: React.ReactNode }
           "Reimbursement removal is pending; retry undo instead",
         );
       }
+      if (receipts && (receipts.sheetId !== sheetId || receipts.userId !== userId)) {
+        throw new TransactionScopeError("Receipt belongs to a different workspace.");
+      }
       applyTransactionUpdate(transaction, input);
 
       const now = new Date().toISOString();
       let attemptedRevision: TransactionRecord | undefined;
       let attemptedBase: TransactionRecord | undefined;
 
+      // Save attachment edits atomically on device before either remote write.
       if (
+        !receipts &&
         transaction.status === "synced" &&
         accessToken &&
         sheetId &&
@@ -611,7 +636,7 @@ export function TransactionsProvider({ children }: { children: React.ReactNode }
               attemptedRevision = latestTransaction;
               const reconcileMissingRemote = async () => {
                 await mutationGuard.assertOwnership();
-                return db.transaction("rw", db.transactions, async () => {
+                return db.transaction("rw", db.transactions, db.receipts, async () => {
                   const current = await db.transactions.get(
                     latestTransaction.id,
                   );
@@ -622,6 +647,7 @@ export function TransactionsProvider({ children }: { children: React.ReactNode }
                       record: current,
                     };
                   }
+                  await clearTransactionReceipts(current);
                   await db.transactions.delete(latestTransaction.id);
                   return { kind: "deleted" as const };
                 });
@@ -669,6 +695,7 @@ export function TransactionsProvider({ children }: { children: React.ReactNode }
                 sheetRow: rowToUpdate,
               };
               if (!remoteChild.place) delete remoteAuthoritativeBase.place;
+              if (!remoteChild.receiptDriveIds) delete remoteAuthoritativeBase.receiptDriveIds;
               attemptedBase = remoteAuthoritativeBase;
               const updatedRecord: TransactionRecord = {
                 ...applyTransactionUpdate(
@@ -884,7 +911,12 @@ export function TransactionsProvider({ children }: { children: React.ReactNode }
         }
       }
 
-      await queueTransactionUpdate(id, input, now);
+      try {
+        await queueTransactionUpdate(id, input, now, undefined, undefined, receipts);
+      } catch (cause) {
+        if (receipts) throw new ReceiptStorageError(cause);
+        throw cause;
+      }
       await refreshMutationState();
       if (input.type || input.category) {
         const pendingRecord = await db.transactions.get(id);
@@ -928,7 +960,7 @@ export function TransactionsProvider({ children }: { children: React.ReactNode }
     }
 
     if (last.status === "pending" || last.status === "error") {
-      await db.transactions.delete(last.id);
+      await deleteLocalTransaction(last);
       await refreshMutationState();
       return {
         ok: true,
@@ -969,7 +1001,7 @@ export function TransactionsProvider({ children }: { children: React.ReactNode }
             }
             directDeleteCommitted = true;
             await mutationGuard.assertOwnership();
-            await db.transactions.delete(last.id);
+            await deleteLocalTransaction(last);
             return message;
           },
         );
@@ -1027,7 +1059,11 @@ export function TransactionsProvider({ children }: { children: React.ReactNode }
       error: undefined,
     };
     delete compensating.placeUpdateIntent;
-    await db.transactions.add(compensating);
+    delete compensating.receiptDriveIds;
+    await db.transaction("rw", db.transactions, db.receipts, async () => {
+      await db.transactions.add(compensating);
+      await clearTransactionReceipts(last);
+    });
     await refreshMutationState();
     if (isOnline && accessToken && sheetId) {
       await performSync().catch(() => undefined);
@@ -1075,7 +1111,7 @@ export function TransactionsProvider({ children }: { children: React.ReactNode }
         !isLinkedDelete &&
         (transaction.status === "pending" || transaction.status === "error")
       ) {
-        await db.transactions.delete(id);
+        await deleteLocalTransaction(transaction);
         await refreshMutationState();
         return {
           ok: true,
@@ -1121,7 +1157,7 @@ export function TransactionsProvider({ children }: { children: React.ReactNode }
               }
               directDeleteCommitted = true;
               await mutationGuard.assertOwnership();
-              await db.transactions.delete(id);
+              await deleteLocalTransaction(transaction);
               return message;
             },
           );
@@ -1233,9 +1269,10 @@ export function TransactionsProvider({ children }: { children: React.ReactNode }
         error: undefined,
       };
       delete compensating.placeUpdateIntent;
+      delete compensating.receiptDriveIds;
       await db.transactions.add(compensating);
       await refreshMutationState();
-      await db.transactions.delete(id);
+      await deleteLocalTransaction(transaction);
       await refreshMutationState();
       if (isOnline && accessToken && sheetId) {
         await performSync().catch(() => undefined);
@@ -1259,8 +1296,8 @@ export function TransactionsProvider({ children }: { children: React.ReactNode }
   );
 
   const addTransaction = useCallback(
-    async (input: TransactionInput) => {
-      const record = await addTransactionLocally(input);
+    async (input: TransactionInput, receipts?: ReceiptChanges) => {
+      const record = await addTransactionLocally(input, receipts);
       if (isOnline && accessToken && sheetId) {
         await syncNow().catch(() => undefined);
       }
@@ -1270,8 +1307,8 @@ export function TransactionsProvider({ children }: { children: React.ReactNode }
   );
 
   const updateTransaction = useCallback(
-    (id: string, input: TransactionUpdateInput) =>
-      runExclusive(() => updateTransactionUnlocked(id, input)),
+    (id: string, input: TransactionUpdateInput, receipts?: ReceiptChanges) =>
+      runExclusive(() => updateTransactionUnlocked(id, input, receipts)),
     [runExclusive, updateTransactionUnlocked],
   );
 
@@ -1325,7 +1362,9 @@ export function TransactionsProvider({ children }: { children: React.ReactNode }
 
   return (
     <TransactionsContext.Provider value={value}>
-      {children}
+      <ReceiptContext.Provider value={receiptContext}>
+        {children}
+      </ReceiptContext.Provider>
     </TransactionsContext.Provider>
   );
 }

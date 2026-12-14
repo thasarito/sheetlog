@@ -43,6 +43,7 @@ type TransactionNoteFieldProps = {
   onSubmit: () => void;
   canSubmit: boolean;
   inputRef?: React.Ref<HTMLInputElement>;
+  receiptAction?: React.ReactNode;
   history?: {
     records: readonly TransactionRecord[];
     onSelect: (note: HistoricalNote) => void;
@@ -59,6 +60,7 @@ export function TransactionNoteField({
   onSubmit,
   canSubmit,
   inputRef,
+  receiptAction,
   history,
   places,
   searchOverlayTarget,
@@ -478,7 +480,10 @@ export function TransactionNoteField({
                     : undefined,
                 }
               : {})}
-            className="flex-1 bg-transparent pr-10 text-sm text-foreground placeholder:text-muted-foreground/50 focus:outline-none"
+            className={cn(
+              "min-w-0 flex-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground/50 focus:outline-none",
+              receiptAction ? (value ? "pr-22" : "pr-11") : "pr-10",
+            )}
             placeholder="Add a note..."
             value={value}
             autoComplete="off"
@@ -495,12 +500,18 @@ export function TransactionNoteField({
             <button
               type="button"
               aria-label="Clear note"
-              className="absolute right-0 top-1/2 flex size-11 -translate-y-1/2 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+              className={cn(
+                "absolute top-1/2 flex size-11 -translate-y-1/2 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
+                receiptAction ? "right-11" : "right-0",
+              )}
               onClick={handleClear}
             >
               <X className="h-4 w-4" aria-hidden="true" />
             </button>
           ) : null}
+          {receiptAction && (
+            <div className="absolute right-0 top-1/2 -translate-y-1/2">{receiptAction}</div>
+          )}
           {popupOpen && !searchOverlayTarget ? (
             <div
               id={listboxId}

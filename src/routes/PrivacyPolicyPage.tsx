@@ -15,7 +15,7 @@ export function PrivacyPolicyPage() {
         </p>
         <h1 className="text-3xl font-semibold">Privacy Policy</h1>
         <p className="text-sm text-muted-foreground">
-          Effective date: 2026-08-17
+          Effective date: 2026-12-14
         </p>
       </section>
 
@@ -63,6 +63,29 @@ export function PrivacyPolicyPage() {
             suggestions.
           </li>
         </ul>
+      </section>
+
+      <section className="space-y-3 text-sm leading-6 text-foreground/90">
+        <h2 className="text-lg font-semibold text-foreground">Receipt attachments</h2>
+        <p>
+          You can take a photo or choose images and PDFs. Your device controls
+          camera access. SheetLog compresses photos on your device and removes
+          their original camera metadata. PDF files are kept as supplied.
+        </p>
+        <p>
+          Saving a transaction stores its attachments in this browser. In a
+          local workspace, the files stay on this device. When you use a Google
+          Sheet, SheetLog uploads files directly to a private folder in your
+          Google Drive and adds links to your Sheet. People who can read the
+          Sheet can see those links. Drive permissions control who can open them.
+        </p>
+        <p>
+          After the links sync, SheetLog keeps local thumbnails and file details
+          and removes the full files from its offline queue. Clearing site data
+          can permanently erase local or unsynced receipts. Removing a link,
+          replacing a receipt, or deleting a transaction leaves uploaded files
+          in Drive. You can delete those files yourself in Google Drive.
+        </p>
       </section>
 
       <section className="space-y-3 text-sm leading-6 text-foreground/90">
@@ -118,7 +141,7 @@ export function PrivacyPolicyPage() {
         </h2>
         <p>
           We do not sell your data. Data is sent directly from your browser to
-          Google APIs to read or write your sheet and, when you use the Places
+          Google APIs to manage your sheet and receipts and, when you use the Places
           picker, to provide Google Maps place suggestions. For multi-currency
           analytics, the bounded currency-code and date-range request described
           above is sent directly to Frankfurter; transaction contents are not

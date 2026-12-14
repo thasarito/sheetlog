@@ -10,6 +10,7 @@ import {
   readLinkedReimbursements,
   readTransactionById,
   readTransactionIdMap,
+  updateReceiptLinks,
   updateRow,
 } from "./google";
 import {
@@ -28,6 +29,9 @@ import type { TransactionRecord } from "./types";
 
 const ACCESS_TOKEN = "access-token";
 const SHEET_ID = "sheet-id";
+const RECEIPT_A = "https://drive.google.com/file/d/photo_A/view";
+const RECEIPT_B = "https://drive.google.com/file/d/photo-B/view";
+const BOTH_RECEIPTS = `${RECEIPT_A}\n${RECEIPT_B}`;
 
 const legacyRow = [
   "2026-08-15T09:00:00.000Z",
@@ -150,6 +154,7 @@ describe("Google transaction Sheet APIs", () => {
       SHEET_ID,
       transaction({
         note: "=IMPORTXML(\"https://example.com\", \"//title\")",
+        receiptDriveIds: ["photo_A"],
         place: { provider: "google", placeId: "central-cafe" },
       }),
     );
@@ -191,6 +196,7 @@ describe("Google transaction Sheet APIs", () => {
       8,
       transaction({
         id: "+income-1",
+        receiptDriveIds: ["photo_A"],
         amount: 55,
         category: "=Category",
         note: " \t+note",
@@ -229,7 +235,7 @@ describe("Google transaction Sheet APIs", () => {
     expect(body.values[0][13]).toBe("'\u0000@central-cafe");
   });
 
-  it("keeps K as the count range, reads recent rows from A:N, and assigns Sheet provenance", async () => {
+  it("keeps K as the count range, reads recent rows from A:O, and assigns Sheet provenance", async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(
@@ -239,7 +245,7 @@ describe("Google transaction Sheet APIs", () => {
         jsonResponse({
           values: [
             legacyRow,
-            numericSheetRow,
+            [...numericSheetRow, BOTH_RECEIPTS],
           ],
         }),
       );
@@ -251,12 +257,13 @@ describe("Google transaction Sheet APIs", () => {
       "https://sheets.googleapis.com/v4/spreadsheets/sheet-id/values/Transactions!K2:K",
     );
     expect(requestAt(fetchMock, 1)[0]).toBe(
-      "https://sheets.googleapis.com/v4/spreadsheets/sheet-id/values/Transactions!A2:N3?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER",
+      "https://sheets.googleapis.com/v4/spreadsheets/sheet-id/values/Transactions!A2:O3?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER",
     );
     expect(records.map(({ id }) => id)).toEqual(["income-1", "expense-1"]);
     expect(records[0]).toMatchObject({
       sheetId: SHEET_ID,
       sheetRow: 3,
+      receiptDriveIds: ["photo_A", "photo-B"],
       sheetRowValid: true,
       date: new Date(2026, 7, 15, 9, 30, 0).toISOString(),
       createdAt: new Date(2026, 7, 15, 10, 45, 30).toISOString(),
@@ -287,7 +294,13 @@ describe("Google transaction Sheet APIs", () => {
         jsonResponse({ values: [[1], [2], [3], [4], [5]] }),
       )
       .mockResolvedValueOnce(
-        jsonResponse({ values: [legacyRow, [], numericSheetRow] }),
+        jsonResponse({
+          values: [
+            legacyRow,
+            [...Array(14).fill(""), "Unrelated data"],
+            [...numericSheetRow, BOTH_RECEIPTS],
+          ],
+        }),
       )
       .mockResolvedValueOnce(
         jsonResponse({
@@ -339,8 +352,8 @@ describe("Google transaction Sheet APIs", () => {
 
     expect(requestAt(fetchMock, 0)[0]).toContain("Transactions!K2:K");
     expect(requestAt(fetchMock, 1)[0]).toContain("Transactions!A2:A");
-    expect(requestAt(fetchMock, 2)[0]).toContain("Transactions!A2:N4");
-    expect(requestAt(fetchMock, 3)[0]).toContain("Transactions!A5:N6");
+    expect(requestAt(fetchMock, 2)[0]).toContain("Transactions!A2:O4");
+    expect(requestAt(fetchMock, 3)[0]).toContain("Transactions!A5:O6");
     expect(requestAt(fetchMock, 4)[0]).toContain("Transactions!K2:K");
     expect(requestAt(fetchMock, 5)[0]).toContain("Transactions!A2:A");
     expect(snapshot.meta).toMatchObject({
@@ -358,6 +371,7 @@ describe("Google transaction Sheet APIs", () => {
       date: new Date(2026, 7, 15, 9, 30, 0).toISOString(),
       sheetRow: 4,
       canEdit: true,
+      receiptDriveIds: ["photo_A", "photo-B"],
       place: { provider: "google", placeId: "central-cafe" },
     });
     expect(snapshot.records[3]).toMatchObject({
@@ -512,14 +526,14 @@ describe("Google transaction Sheet APIs", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it("resolves a transaction's current row from column K before reading its A:N values", async () => {
+  it("resolves a transaction's current row from column K before reading its A:O values", async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(
         jsonResponse({ values: [["other-id"], [], ["expense-1"]] }),
       )
       .mockResolvedValueOnce(
-        jsonResponse({ values: [[...legacyRow, "parent-expense"]] }),
+        jsonResponse({ values: [[...legacyRow, "parent-expense", "", "", RECEIPT_A]] }),
       );
     vi.stubGlobal("fetch", fetchMock);
 
@@ -533,7 +547,7 @@ describe("Google transaction Sheet APIs", () => {
       "https://sheets.googleapis.com/v4/spreadsheets/sheet-id/values/Transactions!K2:K",
     );
     expect(requestAt(fetchMock, 1)[0]).toBe(
-      "https://sheets.googleapis.com/v4/spreadsheets/sheet-id/values/Transactions!A4:N4?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER",
+      "https://sheets.googleapis.com/v4/spreadsheets/sheet-id/values/Transactions!A4:O4?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER",
     );
     expect(record).toMatchObject({
       id: "expense-1",
@@ -543,6 +557,7 @@ describe("Google transaction Sheet APIs", () => {
       sheetId: SHEET_ID,
       sheetRow: 4,
       reimbursesTransactionId: "parent-expense",
+      receiptDriveIds: ["photo_A"],
     });
   });
 
@@ -591,9 +606,9 @@ describe("Google transaction Sheet APIs", () => {
     );
 
     expect(fetchMock).toHaveBeenCalledTimes(4);
-    expect(requestAt(fetchMock, 1)[0]).toContain("Transactions!A4:N4");
+    expect(requestAt(fetchMock, 1)[0]).toContain("Transactions!A4:O4");
     expect(requestAt(fetchMock, 2)[0]).toContain("Transactions!K2:K");
-    expect(requestAt(fetchMock, 3)[0]).toContain("Transactions!A5:N5");
+    expect(requestAt(fetchMock, 3)[0]).toContain("Transactions!A5:O5");
     expect(record).toMatchObject({
       id: "expense-1",
       sheetId: SHEET_ID,
@@ -723,6 +738,180 @@ describe("Google transaction Sheet APIs", () => {
         sheetRow: 6,
       },
     ]);
+  });
+});
+
+describe("Google Sheet receipt links", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  function stubReceipts({
+    ids = [["other"], ["expense-1"]],
+    currentId = "expense-1",
+    width = 26,
+    header = "Receipts",
+    existing = "",
+    column = [] as unknown[][],
+  } = {}) {
+    const current = { values: [[currentId, "", "", "", existing]] };
+    const properties = { sheetId: 0, title: "Transactions", gridProperties: { columnCount: width } };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ values: ids }))
+      .mockResolvedValueOnce(jsonResponse({ sheets: [{ properties }] }))
+      .mockResolvedValueOnce(jsonResponse({
+        valueRanges: width >= 15 ? [current, { values: [[header]] }] : [current],
+      }));
+    if (!header && width >= 15) {
+      fetchMock.mockResolvedValueOnce(jsonResponse({
+        valueRanges: [current, { values: column }],
+      }));
+    }
+    fetchMock.mockResolvedValueOnce(jsonResponse({}));
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  }
+
+  function writeAt(fetchMock: ReturnType<typeof vi.fn>, index: number) {
+    const [url, init] = requestAt(fetchMock, index);
+    expect(url).toBe("https://sheets.googleapis.com/v4/spreadsheets/sheet-id:batchUpdate");
+    expect(init.method).toBe("POST");
+    return JSON.parse(String(init.body)).requests;
+  }
+
+  it("merges the latest remote links with changes and writes clickable URLs only in O", async () => {
+    const fetchMock = stubReceipts({
+      existing: `${RECEIPT_A}\nhttps://drive.google.com/file/d/removed/view`,
+    });
+    const assertOwnership = vi.fn(async () => {
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+    });
+    const result = await updateReceiptLinks(
+      ACCESS_TOKEN, SHEET_ID, "expense-1", ["photo-B", "photo_A"], ["removed"], assertOwnership,
+    );
+    expect(result).toEqual(["photo_A", "photo-B"]);
+    expect(assertOwnership).toHaveBeenCalledTimes(1);
+    expect(requestAt(fetchMock, 0)[0]).toContain("Transactions!K2:K");
+    const params = new URL(requestAt(fetchMock, 2)[0]).searchParams;
+    expect(params.getAll("ranges")).toEqual(["Transactions!K3:O3", "Transactions!O1"]);
+    expect(params.get("valueRenderOption")).toBe("FORMULA");
+    expect(writeAt(fetchMock, 3)).toEqual([{
+      updateCells: {
+        start: { sheetId: 0, rowIndex: 2, columnIndex: 14 },
+        rows: [{ values: [{
+          userEnteredValue: { stringValue: BOTH_RECEIPTS },
+          textFormatRuns: [
+            { startIndex: 0, format: { link: { uri: RECEIPT_A } } },
+            { startIndex: RECEIPT_A.length + 1, format: { link: { uri: RECEIPT_B } } },
+          ],
+        }] }],
+        fields: "userEnteredValue,textFormatRuns",
+      },
+    }]);
+  });
+
+  it("checks an unlabelled column before adding the header and first link atomically", async () => {
+    const fetchMock = stubReceipts({ header: "" });
+    await updateReceiptLinks(ACCESS_TOKEN, SHEET_ID, "expense-1", ["photo_A"], []);
+    expect(new URL(requestAt(fetchMock, 3)[0]).searchParams.getAll("ranges"))
+      .toEqual(["Transactions!K3:O3", "Transactions!O1:O"]);
+    expect(writeAt(fetchMock, 4)).toMatchObject([
+      { updateCells: {
+        start: { sheetId: 0, rowIndex: 0, columnIndex: 14 },
+        rows: [{ values: [{ userEnteredValue: { stringValue: "Receipts" } }] }],
+      } },
+      { updateCells: { start: { rowIndex: 2, columnIndex: 14 } } },
+    ]);
+  });
+
+  it("grows a grid ending at N on the first link", async () => {
+    const fetchMock = stubReceipts({ width: 14 });
+    await updateReceiptLinks(ACCESS_TOKEN, SHEET_ID, "expense-1", ["photo_A"], []);
+    expect(new URL(requestAt(fetchMock, 2)[0]).searchParams.getAll("ranges"))
+      .toEqual(["Transactions!K3"]);
+    expect(writeAt(fetchMock, 3)).toMatchObject([
+      { appendDimension: { sheetId: 0, dimension: "COLUMNS", length: 1 } },
+      { updateCells: { start: { rowIndex: 0, columnIndex: 14 } } },
+      { updateCells: { start: { rowIndex: 2, columnIndex: 14 } } },
+    ]);
+  });
+
+  it("lets a failed upload be discarded without modifying an occupied column", async () => {
+    const fetchMock = stubReceipts({ header: "Notes", existing: "Do not overwrite" });
+    await expect(updateReceiptLinks(ACCESS_TOKEN, SHEET_ID, "expense-1", [], ["missing"])).resolves.toEqual([]);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("clears text and rich links when the last receipt is removed", async () => {
+    const fetchMock = stubReceipts({ existing: RECEIPT_A });
+    const result = await updateReceiptLinks(ACCESS_TOKEN, SHEET_ID, "expense-1", [], ["photo_A"]);
+    expect(result).toEqual([]);
+    expect(writeAt(fetchMock, 3)).toEqual([{
+      updateCells: {
+        start: { sheetId: 0, rowIndex: 2, columnIndex: 14 },
+        rows: [{ values: [{}] }],
+        fields: "userEnteredValue,textFormatRuns",
+      },
+    }]);
+  });
+
+  it("does not duplicate links or repeat a successful write on retry", async () => {
+    const fetchMock = stubReceipts({ existing: BOTH_RECEIPTS });
+    const result = await updateReceiptLinks(ACCESS_TOKEN, SHEET_ID, "expense-1", ["photo_A"], ["gone"]);
+    expect(result).toEqual(["photo_A", "photo-B"]);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([
+    [{ ids: [["other"]] }, /not found/],
+    [{ ids: [["expense-1"], ["expense-1"]] }, /Duplicate transaction ID/],
+    [{ currentId: "moved" }, /moved/],
+    [{ header: "My notes" }, /column O/],
+    [{ header: "", existing: RECEIPT_A }, /column O/],
+    [{ header: "", column: [[], [], [], ["=A5"]] }, /column O/],
+    [{ existing: "other text" }, /column O/],
+    [{ existing: `${RECEIPT_A}\nother text` }, /column O/],
+    [{ existing: '=""' }, /column O/],
+  ] satisfies [Parameters<typeof stubReceipts>[0], RegExp][])("makes no writes when the remote sheet conflicts (%j)", async (options, reason) => {
+    const fetchMock = stubReceipts(options);
+    await expect(updateReceiptLinks(ACCESS_TOKEN, SHEET_ID, "expense-1", ["photo_A"], []))
+      .rejects.toThrow(reason);
+    expect(fetchMock.mock.calls.every(([, init]) => !init.method)).toBe(true);
+  });
+
+  it("refuses to write after losing the mutation lock", async () => {
+    const fetchMock = stubReceipts();
+    const check = vi.fn().mockRejectedValue(new Error("Lock lost"));
+    await expect(updateReceiptLinks(ACCESS_TOKEN, SHEET_ID, "expense-1", ["photo_A"], [], check))
+      .rejects.toThrow("Lock lost");
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it.each(["", "abc/../d", "photo_A\n", "abc?", RECEIPT_A])("rejects invalid file ID %s", async (id) => {
+    const fetchMock = stubReceipts();
+    await expect(updateReceiptLinks(ACCESS_TOKEN, SHEET_ID, "expense-1", [id], []))
+      .rejects.toThrow("Invalid receipt file ID");
+    await expect(updateReceiptLinks(ACCESS_TOKEN, SHEET_ID, "expense-1", [], [id]))
+      .rejects.toThrow("Invalid receipt file ID");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("still reads a grid ending at N without changing it", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ values: [["expense-1"]] }))
+      .mockResolvedValueOnce(new Response(
+        JSON.stringify({ error: { message: "Range exceeds grid limits. Max columns: 14" } }),
+        { status: 400 },
+      ))
+      .mockResolvedValueOnce(jsonResponse({ values: [legacyRow] }));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(readTransactionById(ACCESS_TOKEN, SHEET_ID, "expense-1"))
+      .resolves.toMatchObject({ id: "expense-1" });
+    expect(requestAt(fetchMock, 1)[0]).toContain("Transactions!A2:O2");
+    expect(requestAt(fetchMock, 2)[0]).toContain("Transactions!A2:N2");
+    expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 });
 

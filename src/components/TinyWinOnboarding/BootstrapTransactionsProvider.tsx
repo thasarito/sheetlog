@@ -1,3 +1,4 @@
+import { ReceiptContext } from "../../app/providers/transactions/ReceiptContext";
 import type React from "react";
 import { useCallback, useMemo, useRef } from "react";
 import {
@@ -79,7 +80,7 @@ export function BootstrapTransactionsProvider({
       const next: TransactionRecord = {
         ...current,
         ...input,
-        ...(input.place === null ? { place: undefined } : {}),
+        place: input.place === null ? undefined : input.place ?? current.place,
         updatedAt: new Date().toISOString(),
       };
       capturedRef.current = next;
@@ -108,7 +109,7 @@ export function BootstrapTransactionsProvider({
 
   return (
     <TransactionsContext.Provider value={value}>
-      {children}
+      <ReceiptContext.Provider value={null}>{children}</ReceiptContext.Provider>
     </TransactionsContext.Provider>
   );
 }

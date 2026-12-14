@@ -1,4 +1,5 @@
 import { tryParseDate } from "./date-utils";
+import { parseReceiptLinks } from "./receiptLinks";
 import { parseSheetTransactionPlace } from "./transactionPlace";
 import type { TransactionRecord, TransactionType } from "./types";
 
@@ -129,12 +130,14 @@ export function parseTransactionRow(
     reimbursesTransactionIdRaw,
     placeProviderRaw,
     placeIdRaw,
+    receiptsRaw,
   ] = row;
 
   const typeIsValid = TRANSACTION_TYPES.includes(typeRaw as TransactionType);
   const amount = finiteNumber(amountRaw);
   const stableId = String(idRaw ?? "").trim();
   const relation = String(reimbursesTransactionIdRaw ?? "").trim();
+  const receiptDriveIds = parseReceiptLinks(receiptsRaw);
   const now = new Date().toISOString();
   const dateResult = parseSheetDate(date, now);
   const timestamp = parseSheetDate(createdAt, now).value;
@@ -165,5 +168,6 @@ export function parseTransactionRow(
       stableId.length > 0,
     reimbursesTransactionId: relation || undefined,
     ...(place ? { place } : {}),
+    ...(receiptDriveIds?.length ? { receiptDriveIds } : {}),
   };
 }

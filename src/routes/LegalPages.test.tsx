@@ -14,7 +14,10 @@ describe("Places legal disclosures", () => {
     render(<PrivacyPolicyPage />);
 
     const copy = document.body.textContent ?? "";
-    expect(copy).toContain("Effective date: 2026-08-17");
+    expect(copy).toContain("Effective date: 2026-12-14");
+    expect(copy).toContain("uploads files directly to a private folder");
+    expect(copy).toContain("leaves uploaded files in Drive");
+    expect(copy).toContain("can permanently erase local or unsynced receipts");
     expect(copy).toContain("precise location");
     expect(copy).toContain(
       "typing at least two characters in an eligible transaction note",

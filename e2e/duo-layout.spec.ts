@@ -149,3 +149,78 @@ test("account setup shows its continue button on the cover display", async ({ pa
   await expect(page.getByRole("button", { name: "Continue" })).toBeInViewport({ ratio: 1 });
   expect(await page.getByRole("main").evaluate((element) => element.scrollHeight - element.clientHeight)).toBeLessThanOrEqual(0);
 });
+
+test.describe("Duo receipt shortcuts", () => {
+  test.use({ hasTouch: true, isMobile: true, contextOptions: { reducedMotion: "reduce" } });
+
+  const cover = { width: 466, height: 678 };
+  const compact = { width: 382, height: 580 };
+  const wide = { width: 951, height: 669 };
+
+  for (const [layout, viewport] of Object.entries({ cover, compact, wide })) {
+    test(`${layout} supports one-tap capture and keeps the attachment across folds`, async ({ page }) => {
+      await page.setViewportSize(viewport);
+      await page.goto("/e2e/duo-fixtures.html?screen=entry");
+      const button = (name: string) => page.getByRole("button", { name, exact: true });
+      await button("Dining Out").press("Enter");
+      await button("Done").press("Enter");
+      const note = page.getByLabel("Transaction note");
+      await note.fill("Lunch receipt");
+
+      const attach = button("Attach receipt");
+      const camera = button("Take receipt photo");
+      const submit = button("Submit");
+      await expect(attach.locator(".lucide-paperclip")).toBeVisible();
+      await expect(camera.locator(".lucide-camera")).toBeVisible();
+      await expect(camera).toHaveText("");
+      for (const target of [button("Clear note"), attach, camera]) {
+        await expect(target).toBeInViewport({ ratio: 1 });
+        // The clickable area includes the camera button's border.
+        const size = await target.evaluate((button: HTMLButtonElement) => Math.min(button.offsetWidth, button.offsetHeight));
+        expect(size).toBeGreaterThanOrEqual(44);
+      }
+      await expect(submit).toBeInViewport({ ratio: 1 });
+
+      const [clipBox, noteBox, cameraBox, submitBox, keypadBox] = await Promise.all(
+        [attach, note, camera, submit, page.getByTestId("amount-keypad")].map((target) => target.boundingBox()),
+      );
+      if (!clipBox || !noteBox || !cameraBox || !submitBox || !keypadBox) {
+        throw new Error("Receipt controls, note, keypad and Submit must be visible");
+      }
+      const centerY = (box: { y: number; height: number }) => box.y + box.height / 2;
+      expect(Math.abs(centerY(clipBox) - centerY(noteBox))).toBeLessThanOrEqual(6);
+      expect(cameraBox.y).toBeGreaterThanOrEqual(keypadBox.y + keypadBox.height);
+      expect(Math.abs(centerY(cameraBox) - centerY(submitBox))).toBeLessThanOrEqual(1);
+      const gap = submitBox.x - (cameraBox.x + cameraBox.width);
+      expect(gap).toBeGreaterThanOrEqual(0);
+      expect(gap).toBeLessThanOrEqual(16);
+
+      const [chooser] = await Promise.all([page.waitForEvent("filechooser"), camera.tap()]);
+      await expect(page.getByRole("dialog", { name: "Receipts" })).toHaveCount(0);
+      expect(await chooser.element().getAttribute("accept")).toBe("image/*");
+      expect(await chooser.element().getAttribute("capture")).toBe("environment");
+      expect(chooser.isMultiple()).toBe(false);
+      await chooser.setFiles("public/apple-icon-180.png");
+      const photo = button("View apple-icon-180.jpg");
+      await expect(photo).toBeInViewport({ ratio: 1 });
+      await button("Done").tap();
+
+      await page.setViewportSize(viewport === wide ? compact : wide);
+      await expect(page.getByTestId("category-step-layout")).toHaveAttribute(
+        "data-duo-wide", String(viewport !== wide),
+      );
+      await expect(note).toHaveValue("Lunch receipt");
+      await button("Manage receipts, 1 attached").tap();
+      await expect(photo).toBeInViewport({ ratio: 1 });
+      for (const source of ["Take photo", "Photos", "PDF"]) {
+        await expect(button(source)).toBeInViewport({ ratio: 1 });
+      }
+      await button("Remove apple-icon-180.jpg").tap();
+      await button("Done").tap();
+      await expect(attach).toBeEnabled();
+      await expect(note).toHaveValue("Lunch receipt");
+      await button("Clear note").tap();
+      await expect(note).toHaveValue("");
+    });
+  }
+});

@@ -1,4 +1,5 @@
 import { db } from './db';
+import { clearTransactionReceipts } from './receipts';
 import {
   appendTransaction as realAppendTransaction,
   deleteRow as realDeleteRow,
@@ -255,7 +256,7 @@ async function deletePendingRevision(
   mutationGuard: SheetMutationGuard,
 ): Promise<boolean> {
   await mutationGuard.assertOwnership();
-  return db.transaction('rw', db.transactions, async () => {
+  return db.transaction('rw', db.transactions, db.receipts, async () => {
     const current = await db.transactions.get(attempted.id);
     if (
       !current?.deleteIntent ||
@@ -263,6 +264,7 @@ async function deletePendingRevision(
     ) {
       return false;
     }
+    await clearTransactionReceipts(current);
     await db.transactions.delete(attempted.id);
     return true;
   });
@@ -533,6 +535,7 @@ async function syncPendingTransactionsUnlocked(
           createdAt: itemForWrite.createdAt,
           reimbursesTransactionId: itemForWrite.reimbursesTransactionId,
           place: itemForWrite.place,
+          receiptDriveIds: remote.receiptDriveIds,
           status: 'synced',
           sheetRow: currentRow,
           sheetRowValid: true,

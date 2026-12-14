@@ -1,3 +1,4 @@
+import type { ReceiptChanges } from "../../lib/receipts";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
 import { useSession, useTransactions, useWorkspace } from "../../app/providers";
@@ -11,6 +12,7 @@ import { transactionQueryKeys } from "./transactionQueryKeys";
 
 export type CreateReimbursementVariables = {
   source: TransactionRecord;
+  receipts?: ReceiptChanges;
   amount: string;
   remaining: number;
   account: string;
@@ -73,8 +75,10 @@ export function useCreateReimbursementMutation() {
 
   return useMutation({
     networkMode: "always",
+    gcTime: 0,
     mutationFn: async (variables: CreateReimbursementVariables) => {
-      const record = await addTransaction(buildReimbursementInput(variables));
+      const input = buildReimbursementInput(variables);
+      const record = await (variables.receipts ? addTransaction(input, variables.receipts) : addTransaction(input));
 
       if (record.status === "error") {
         throw new ReimbursementRecordError(
