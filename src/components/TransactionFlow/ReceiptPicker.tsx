@@ -1,13 +1,16 @@
 import { Dialog, DialogBackdrop, DialogPanel, DialogTitle } from "@headlessui/react";
 import { AlertCircle, Camera, Crop, FileText, Image as ImageIcon, Paperclip, Replace, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { MAX_RECEIPTS, MAX_RECEIPT_BYTES } from "../../lib/receiptDrive";
 import type { ReceiptItem } from "../../lib/receipts";
 import { ReceiptCrop } from "./ReceiptCrop";
 import { ReceiptPreview, ReceiptViewer } from "./ReceiptPreview";
 import { prepareReceipt } from "./receiptMedia";
 
+export type RenderReceiptActions = (paperclip: ReactNode, camera: ReactNode) => ReactNode;
+
 type ReceiptPickerProps = {
+  renderActions?: RenderReceiptActions;
   value: ReceiptItem[];
   onChange: (items: ReceiptItem[]) => void;
   disabled?: boolean;
@@ -51,7 +54,7 @@ function ReceiptSource({
         aria-label={shortcut ? "Take receipt photo" : undefined}
         disabled={disabled}
         className={shortcut
-          ? "grid size-11 shrink-0 place-items-center rounded-full active:bg-muted disabled:opacity-50"
+          ? "grid size-11 shrink-0 place-items-center rounded-2xl border border-primary/40 bg-primary/10 active:bg-primary/20 focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50"
           : "flex min-h-18 flex-col items-center justify-center gap-2 rounded-2xl border border-border bg-surface text-xs font-medium text-foreground active:bg-muted disabled:opacity-50"}
         onClick={() => input.current?.click()}
       >
@@ -77,36 +80,43 @@ function ReceiptSource({
   );
 }
 
-export function ReceiptPicker({ value, disabled, syncError, ...props }: ReceiptPickerProps) {
+export function ReceiptPicker({
+  value, disabled, syncError, renderActions, ...props
+}: ReceiptPickerProps) {
   const [panel, setPanel] = useState<{ photo?: File }>();
   const count = value.length;
   const failedItem = value.find((item) => item.status === "error");
   const issue = syncError || (failedItem && (failedItem.error || "Receipt sync failed."));
   const label = count ? `Manage receipts, ${count} attached` : "Attach receipt";
+  const paperclip = (
+    <button
+      type="button"
+      aria-label={issue ? `${label}, receipt sync failed` : label}
+      aria-haspopup="dialog"
+      disabled={disabled}
+      onClick={() => setPanel({})}
+      className="relative grid size-11 shrink-0 place-items-center rounded-full text-muted-foreground active:bg-muted disabled:opacity-50"
+    >
+      <Paperclip aria-hidden="true" className="size-5" />
+      {issue && <AlertCircle aria-hidden="true" className="absolute bottom-1 right-0 size-4 rounded-full bg-background text-destructive" />}
+      {count > 0 && (
+        <span className="absolute right-0 top-0 min-w-4 rounded-full bg-primary px-1 text-[10px] font-bold leading-4 text-primary-foreground">
+          {count}
+        </span>
+      )}
+    </button>
+  );
+  const camera = (
+    <ReceiptSource
+      shortcut
+      source={cameraSource}
+      disabled={disabled || count >= MAX_RECEIPTS}
+      onFiles={([photo]) => setPanel({ photo })}
+    />
+  );
   return (
     <>
-      <button
-        type="button"
-        aria-label={issue ? `${label}, receipt sync failed` : label}
-        aria-haspopup="dialog"
-        disabled={disabled}
-        onClick={() => setPanel({})}
-        className="relative grid size-11 shrink-0 place-items-center rounded-full text-muted-foreground active:bg-muted disabled:opacity-50"
-      >
-        <Paperclip aria-hidden="true" className="size-5" />
-        {issue && <AlertCircle aria-hidden="true" className="absolute bottom-1 right-0 size-4 rounded-full bg-background text-destructive" />}
-        {count > 0 && (
-          <span className="absolute right-0 top-0 min-w-4 rounded-full bg-primary px-1 text-[10px] font-bold leading-4 text-primary-foreground">
-            {count}
-          </span>
-        )}
-      </button>
-      <ReceiptSource
-        shortcut
-        source={cameraSource}
-        disabled={disabled || count >= MAX_RECEIPTS}
-        onFiles={([photo]) => setPanel({ photo })}
-      />
+      {renderActions ? renderActions(paperclip, camera) : <>{paperclip}{camera}</>}
       {panel && !disabled && (
         <ReceiptPanel {...props} value={value} syncError={issue}
           initialPhoto={panel.photo} onClose={() => setPanel(undefined)} />

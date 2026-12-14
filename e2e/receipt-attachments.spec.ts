@@ -85,6 +85,9 @@ test("crops a camera photo, saves a PDF alongside it, and unlinks receipts from 
   const row = await openSavedExpense(page);
   await expect(row.getByTestId("receipt-thumbnail")).toHaveText("2");
   await row.click();
+  const editCamera = page.locator(".amount-actions").getByRole("button", { name: "Take receipt photo" });
+  await expect(editCamera).toBeInViewport({ ratio: 1 });
+  await expect(editCamera).toHaveText("");
   await button("Manage receipts, 2 attached").click();
   await expect(page.getByText("On this device")).toHaveCount(2);
   await button("Remove bill.pdf").click();

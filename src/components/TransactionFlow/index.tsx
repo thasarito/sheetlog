@@ -1202,6 +1202,112 @@ export function TransactionFlow() {
     note,
   };
 
+  const renderAmount = (paperclip?: React.ReactNode, camera?: React.ReactNode) => (
+    <StepAmount
+      form={activeForm}
+      accounts={onboarding.accounts.map((a) => a.name)}
+      onBack={handleAmountBack}
+      onSubmit={handleFormSubmit}
+      isSubmitting={
+        flowMode.kind === "reimburse"
+          ? reimbursementMutation.isPending || updateMutation.isPending
+          : mutation.isPending || updateMutation.isPending
+      }
+      onDelete={flowMode.kind === "edit" ? handleDelete : undefined}
+      isDeleting={deleteMutation.isPending}
+      onCategoryClick={
+        flowMode.kind === "edit" && !fieldsLocked
+          ? () => {
+              if (
+                !deleteMutation.isPending &&
+                sourceDeletionRef.current === null
+              ) {
+                setCategoryDrawerOpen(true);
+              }
+            }
+          : undefined
+      }
+      onDateClick={
+        flowMode.kind === "create"
+          ? undefined
+          : () => {
+              if (
+                !deleteMutation.isPending &&
+                sourceDeletionRef.current === null
+              ) {
+                setDateDrawerOpen(true);
+              }
+            }
+      }
+      submitLabel={flowMode.kind === "edit" ? "Save" : undefined}
+      noteHistory={isNewExpenseEntry ? analyticsSync.records : undefined}
+      places={
+        isNewExpenseEntry
+          ? {
+              enabled: canSearchPlaces,
+              nearbySuggestions: nearbyPlaces.suggestions,
+              isNearbyLoading: nearbyPlaces.isLoading,
+              locationBias: nearbyPlaces.coordinates,
+              onRequestLocation: nearbyPlaces.canRequestLocation
+                ? nearbyPlaces.requestLocation
+                : undefined,
+            }
+          : undefined
+      }
+      receiptAction={paperclip}
+      cameraAction={camera}
+      noteInputRef={noteInputRef}
+      currencyLocked={fieldsLocked}
+      forLocked={fieldsLocked}
+      amountLocked={linkedAmountLocked}
+      preserveCurrencyOnAccountChange={fieldsLocked}
+      formNotice={
+        linkedEditConstraintMessage ? (
+          <div
+            role={
+              linkedEditSourceIsError || linkedEditSourceIsMissing
+                ? "alert"
+                : "status"
+            }
+            className="mt-2 flex items-center gap-2 text-xs text-muted-foreground"
+          >
+            <span>{linkedEditConstraintMessage}</span>
+            {linkedEditSourceIsError ? (
+              <button
+                type="button"
+                className="font-semibold text-foreground underline underline-offset-2"
+                onClick={() => void linkedEditSourceQuery.refetch()}
+              >
+                Retry
+              </button>
+            ) : reimbursementSummary.isError ? (
+              <button
+                type="button"
+                className="font-semibold text-foreground underline underline-offset-2"
+                onClick={() => void reimbursementSummary.retry()}
+              >
+                Retry
+              </button>
+            ) : null}
+          </div>
+        ) : undefined
+      }
+      middleAction={
+        flowMode.kind === "edit" &&
+        isReimbursableExpense(flowMode.transaction) ? (
+          <ReimbursementAction
+            summary={reimbursementSummary.summary}
+            isChecking={reimbursementSummary.isChecking}
+            isError={reimbursementSummary.isError}
+            isDeleting={deleteMutation.isPending}
+            onRetry={() => void reimbursementSummary.retry()}
+            onReimburse={enterReimbursement}
+          />
+        ) : undefined
+      }
+    />
+  );
+
   const steps: StepDefinition[] = [
     {
       key: "step-type-category",
@@ -1221,120 +1327,18 @@ export function TransactionFlow() {
       key: "step-amount",
       label: "Amount",
       className: "space-y-5 h-full",
-      content: (
-        <StepAmount
-          form={activeForm}
-          accounts={onboarding.accounts.map((a) => a.name)}
-          onBack={handleAmountBack}
-          onSubmit={handleFormSubmit}
-          isSubmitting={
-            flowMode.kind === "reimburse"
-              ? reimbursementMutation.isPending || updateMutation.isPending
-              : mutation.isPending || updateMutation.isPending
-          }
-          onDelete={flowMode.kind === "edit" ? handleDelete : undefined}
-          isDeleting={deleteMutation.isPending}
-          onCategoryClick={
-            flowMode.kind === "edit" && !fieldsLocked
-              ? () => {
-                  if (
-                    !deleteMutation.isPending &&
-                    sourceDeletionRef.current === null
-                  ) {
-                    setCategoryDrawerOpen(true);
-                  }
-                }
-              : undefined
-          }
-          onDateClick={
-            flowMode.kind === "create"
-              ? undefined
-              : () => {
-                  if (
-                    !deleteMutation.isPending &&
-                    sourceDeletionRef.current === null
-                  ) {
-                    setDateDrawerOpen(true);
-                  }
-                }
-          }
-          submitLabel={flowMode.kind === "edit" ? "Save" : undefined}
-          noteHistory={isNewExpenseEntry ? analyticsSync.records : undefined}
-          places={
-            isNewExpenseEntry
-              ? {
-                  enabled: canSearchPlaces,
-                  nearbySuggestions: nearbyPlaces.suggestions,
-                  isNearbyLoading: nearbyPlaces.isLoading,
-                  locationBias: nearbyPlaces.coordinates,
-                  onRequestLocation: nearbyPlaces.canRequestLocation
-                    ? nearbyPlaces.requestLocation
-                    : undefined,
-                }
-              : undefined
-          }
-          receiptAction={receiptContext && (
-            <ReceiptEditor
-              key={flowMode.kind}
-              transaction={flowMode.kind === "edit" ? flowMode.transaction :
-                flowMode.kind === "reimburse" ? createdReimbursement ?? undefined : undefined}
-              draft={flowMode.kind === "reimburse" ? reimbursementReceipts : receipts}
-              onChange={flowMode.kind === "reimburse" ? setReimbursementReceipts : setReceipts}
-              disabled={mutation.isPending || updateMutation.isPending ||
-                reimbursementMutation.isPending || deleteMutation.isPending}
-            />
-          )}
-          noteInputRef={noteInputRef}
-          currencyLocked={fieldsLocked}
-          forLocked={fieldsLocked}
-          amountLocked={linkedAmountLocked}
-          preserveCurrencyOnAccountChange={fieldsLocked}
-          formNotice={
-            linkedEditConstraintMessage ? (
-              <div
-                role={
-                  linkedEditSourceIsError || linkedEditSourceIsMissing
-                    ? "alert"
-                    : "status"
-                }
-                className="mt-2 flex items-center gap-2 text-xs text-muted-foreground"
-              >
-                <span>{linkedEditConstraintMessage}</span>
-                {linkedEditSourceIsError ? (
-                  <button
-                    type="button"
-                    className="font-semibold text-foreground underline underline-offset-2"
-                    onClick={() => void linkedEditSourceQuery.refetch()}
-                  >
-                    Retry
-                  </button>
-                ) : reimbursementSummary.isError ? (
-                  <button
-                    type="button"
-                    className="font-semibold text-foreground underline underline-offset-2"
-                    onClick={() => void reimbursementSummary.retry()}
-                  >
-                    Retry
-                  </button>
-                ) : null}
-              </div>
-            ) : undefined
-          }
-          middleAction={
-            flowMode.kind === "edit" &&
-            isReimbursableExpense(flowMode.transaction) ? (
-              <ReimbursementAction
-                summary={reimbursementSummary.summary}
-                isChecking={reimbursementSummary.isChecking}
-                isError={reimbursementSummary.isError}
-                isDeleting={deleteMutation.isPending}
-                onRetry={() => void reimbursementSummary.retry()}
-                onReimburse={enterReimbursement}
-              />
-            ) : undefined
-          }
+      content: receiptContext ? (
+        <ReceiptEditor
+          key={flowMode.kind}
+          transaction={flowMode.kind === "edit" ? flowMode.transaction :
+            flowMode.kind === "reimburse" ? createdReimbursement ?? undefined : undefined}
+          draft={flowMode.kind === "reimburse" ? reimbursementReceipts : receipts}
+          onChange={flowMode.kind === "reimburse" ? setReimbursementReceipts : setReceipts}
+          disabled={mutation.isPending || updateMutation.isPending ||
+            reimbursementMutation.isPending || deleteMutation.isPending}
+          renderActions={renderAmount}
         />
-      ),
+      ) : renderAmount(),
     },
     {
       key: "step-receipt",

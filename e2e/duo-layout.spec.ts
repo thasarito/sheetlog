@@ -169,13 +169,31 @@ test.describe("Duo receipt shortcuts", () => {
 
       const attach = button("Attach receipt");
       const camera = button("Take receipt photo");
+      const submit = button("Submit");
       await expect(attach.locator(".lucide-paperclip")).toBeVisible();
+      await expect(camera.locator(".lucide-camera")).toBeVisible();
+      await expect(camera).toHaveText("");
       for (const target of [button("Clear note"), attach, camera]) {
         await expect(target).toBeInViewport({ ratio: 1 });
-        const size = await target.evaluate((button) => Math.min(button.clientWidth, button.clientHeight));
+        // The clickable area includes the camera button's border.
+        const size = await target.evaluate((button: HTMLButtonElement) => Math.min(button.offsetWidth, button.offsetHeight));
         expect(size).toBeGreaterThanOrEqual(44);
       }
-      await expect(button("Submit")).toBeInViewport({ ratio: 1 });
+      await expect(submit).toBeInViewport({ ratio: 1 });
+
+      const [clipBox, noteBox, cameraBox, submitBox, keypadBox] = await Promise.all(
+        [attach, note, camera, submit, page.getByTestId("amount-keypad")].map((target) => target.boundingBox()),
+      );
+      if (!clipBox || !noteBox || !cameraBox || !submitBox || !keypadBox) {
+        throw new Error("Receipt controls, note, keypad and Submit must be visible");
+      }
+      const centerY = (box: { y: number; height: number }) => box.y + box.height / 2;
+      expect(Math.abs(centerY(clipBox) - centerY(noteBox))).toBeLessThanOrEqual(6);
+      expect(cameraBox.y).toBeGreaterThanOrEqual(keypadBox.y + keypadBox.height);
+      expect(Math.abs(centerY(cameraBox) - centerY(submitBox))).toBeLessThanOrEqual(1);
+      const gap = submitBox.x - (cameraBox.x + cameraBox.width);
+      expect(gap).toBeGreaterThanOrEqual(0);
+      expect(gap).toBeLessThanOrEqual(16);
 
       const [chooser] = await Promise.all([page.waitForEvent("filechooser"), camera.tap()]);
       await expect(page.getByRole("dialog", { name: "Receipts" })).toHaveCount(0);

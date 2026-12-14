@@ -59,7 +59,7 @@ only for that verified account.
 ## Receipt attachments
 
 Tap the paperclip beside the note to attach or manage receipts. Tap the
-camera beside it to request a photo directly. Cancelling leaves the draft
+camera icon to the left of Submit or Save to take a photo. Cancelling leaves the draft
 unchanged. A device without camera support may show its file picker.
 Attach up to 10 photos or PDFs. Photos up to 25 MB are processed on-device
 as JPEGs with a maximum long edge of 2048 pixels. Each stored file can be up

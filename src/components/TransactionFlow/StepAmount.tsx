@@ -37,6 +37,7 @@ type StepAmountProps = {
   optionalAmount?: boolean;
   noteHistory?: readonly TransactionRecord[];
   receiptAction?: React.ReactNode;
+  cameraAction?: React.ReactNode;
   places?: PlaceNoteOptions;
   noteInputRef?: React.Ref<HTMLInputElement>;
   currencyLocked?: boolean;
@@ -62,6 +63,7 @@ export function StepAmount({
   optionalAmount = false,
   noteHistory,
   receiptAction,
+  cameraAction,
   places,
   noteInputRef,
   currencyLocked = false,
@@ -274,6 +276,7 @@ export function StepAmount({
             </button>
           )}
           {middleAction}
+          {cameraAction}
           <button
             type="button"
             className="flex flex-1 items-center justify-center gap-2 rounded-2xl bg-primary py-3 text-sm font-semibold text-primary-foreground disabled:cursor-not-allowed disabled:opacity-60"

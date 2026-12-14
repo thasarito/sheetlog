@@ -14,7 +14,7 @@ import {
   transactionReceipts,
 } from "../../lib/receipts";
 import type { TransactionRecord } from "../../lib/types";
-import { ReceiptPicker } from "./ReceiptPicker";
+import { ReceiptPicker, type RenderReceiptActions } from "./ReceiptPicker";
 import { ReceiptPreview } from "./ReceiptPreview";
 
 function useReceipts(transaction?: TransactionRecord, editing = false) {
@@ -58,12 +58,13 @@ function useReceipts(transaction?: TransactionRecord, editing = false) {
 }
 
 export function ReceiptEditor({
-  transaction, draft, onChange, disabled,
+  transaction, draft, onChange, disabled, renderActions,
 }: {
   transaction?: TransactionRecord;
   draft?: ReceiptChanges;
   onChange: (draft?: ReceiptChanges) => void;
   disabled: boolean;
+  renderActions?: RenderReceiptActions;
 }) {
   const { context, items, key, loading, error } = useReceipts(transaction, true);
   const remote = items.filter((item) => !item.mimeType && item.driveId);
@@ -97,7 +98,7 @@ export function ReceiptEditor({
     onChange(added.length || removed.length ? { userId, sheetId, added, removed } : undefined);
   };
   return (
-    <ReceiptPicker key={key} value={value} onChange={change}
+    <ReceiptPicker key={key} value={value} onChange={change} renderActions={renderActions}
         disabled={disabled || loading} syncError={error} onRetry={context.token ? context.retry : undefined} />
   );
 }
