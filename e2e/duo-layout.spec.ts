@@ -149,3 +149,60 @@ test("account setup shows its continue button on the cover display", async ({ pa
   await expect(page.getByRole("button", { name: "Continue" })).toBeInViewport({ ratio: 1 });
   expect(await page.getByRole("main").evaluate((element) => element.scrollHeight - element.clientHeight)).toBeLessThanOrEqual(0);
 });
+
+test.describe("Duo receipt shortcuts", () => {
+  test.use({ hasTouch: true, isMobile: true, contextOptions: { reducedMotion: "reduce" } });
+
+  const cover = { width: 466, height: 678 };
+  const compact = { width: 382, height: 580 };
+  const wide = { width: 951, height: 669 };
+
+  for (const [layout, viewport] of Object.entries({ cover, compact, wide })) {
+    test(`${layout} supports one-tap capture and keeps the attachment across folds`, async ({ page }) => {
+      await page.setViewportSize(viewport);
+      await page.goto("/e2e/duo-fixtures.html?screen=entry");
+      const button = (name: string) => page.getByRole("button", { name, exact: true });
+      await button("Dining Out").press("Enter");
+      await button("Done").press("Enter");
+      const note = page.getByLabel("Transaction note");
+      await note.fill("Lunch receipt");
+
+      const attach = button("Attach receipt");
+      const camera = button("Take receipt photo");
+      await expect(attach.locator(".lucide-paperclip")).toBeVisible();
+      for (const target of [button("Clear note"), attach, camera]) {
+        await expect(target).toBeInViewport({ ratio: 1 });
+        const size = await target.evaluate((button) => Math.min(button.clientWidth, button.clientHeight));
+        expect(size).toBeGreaterThanOrEqual(44);
+      }
+      await expect(button("Submit")).toBeInViewport({ ratio: 1 });
+
+      const [chooser] = await Promise.all([page.waitForEvent("filechooser"), camera.tap()]);
+      await expect(page.getByRole("dialog", { name: "Receipts" })).toHaveCount(0);
+      expect(await chooser.element().getAttribute("accept")).toBe("image/*");
+      expect(await chooser.element().getAttribute("capture")).toBe("environment");
+      expect(chooser.isMultiple()).toBe(false);
+      await chooser.setFiles("public/apple-icon-180.png");
+      const photo = button("View apple-icon-180.jpg");
+      await expect(photo).toBeInViewport({ ratio: 1 });
+      await button("Done").tap();
+
+      await page.setViewportSize(viewport === wide ? compact : wide);
+      await expect(page.getByTestId("category-step-layout")).toHaveAttribute(
+        "data-duo-wide", String(viewport !== wide),
+      );
+      await expect(note).toHaveValue("Lunch receipt");
+      await button("Manage receipts, 1 attached").tap();
+      await expect(photo).toBeInViewport({ ratio: 1 });
+      for (const source of ["Take photo", "Photos", "PDF"]) {
+        await expect(button(source)).toBeInViewport({ ratio: 1 });
+      }
+      await button("Remove apple-icon-180.jpg").tap();
+      await button("Done").tap();
+      await expect(attach).toBeEnabled();
+      await expect(note).toHaveValue("Lunch receipt");
+      await button("Clear note").tap();
+      await expect(note).toHaveValue("");
+    });
+  }
+});

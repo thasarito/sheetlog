@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useState } from "react";
+import { StrictMode, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ReceiptItem } from "../../lib/receipts";
 import { MAX_RECEIPTS } from "../../lib/receiptDrive";
@@ -44,6 +44,43 @@ afterEach(() => {
 });
 
 describe("ReceiptPicker", () => {
+  it("opens the quick camera before review and adds a captured photo only once", async () => {
+    const user = userEvent.setup();
+    render(<StrictMode><Harness initial={[{ ...photo, id: "old", name: "old.jpg" }]} /></StrictMode>);
+    const input = screen.getByLabelText("Quick camera file");
+    const clicked = vi.fn();
+    input.addEventListener("click", clicked);
+    await user.click(button("Take receipt photo"));
+    expect(clicked).toHaveBeenCalledOnce();
+    expect(input).toHaveAttribute("capture", "environment");
+    expect(input).not.toHaveAttribute("multiple");
+    fireEvent.change(input, { target: { files: [] } });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(button("Manage receipts, 1 attached")).toBeEnabled();
+    expect(prepareReceipt).not.toHaveBeenCalled();
+
+    vi.mocked(prepareReceipt).mockResolvedValueOnce(photo);
+    await user.upload(input, new File(["bytes"], "meal.jpg", { type: "image/jpeg" }));
+    expect(await screen.findByRole("button", { name: "Crop meal.jpg" })).toBeEnabled();
+    expect(button("View old.jpg")).toBeEnabled();
+    expect(prepareReceipt).toHaveBeenCalledOnce();
+    await user.click(button("Done"));
+    await user.click(button("Manage receipts, 2 attached"));
+    expect(prepareReceipt).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the attachment picker available when the camera reaches its limit", async () => {
+    const user = userEvent.setup();
+    const items = Array.from({ length: MAX_RECEIPTS }, (_, i) =>
+      ({ ...photo, id: String(i), name: `${i}.jpg` }));
+    render(<Harness initial={items} />);
+    expect(button("Take receipt photo")).toBeDisabled();
+    await user.click(button(/Manage receipts/));
+    await user.click(button("Remove 0.jpg"));
+    await user.click(button("Done"));
+    expect(button("Take receipt photo")).toBeEnabled();
+  });
+
   it("supports the rear camera, multiple photos and PDFs while keeping unmodified items", async () => {
     const user = userEvent.setup();
     render(<Harness />);

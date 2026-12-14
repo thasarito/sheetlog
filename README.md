@@ -58,7 +58,9 @@ only for that verified account.
 
 ## Receipt attachments
 
-Use the camera button beside the note when logging or editing a transaction.
+Tap the paperclip beside the note to attach or manage receipts. Tap the
+camera beside it to request a photo directly. Cancelling leaves the draft
+unchanged. A device without camera support may show its file picker.
 Attach up to 10 photos or PDFs. Photos up to 25 MB are processed on-device
 as JPEGs with a maximum long edge of 2048 pixels. Each stored file can be up
 to 5 MB. The picker supports cropping, replacement, preview and removal.
@@ -81,7 +83,9 @@ Clearing browser data removes local and pending files.
 
 Run the browser tests with
 `VITE_DEV_MODE=true npx playwright test e2e/receipt-attachments.spec.ts`.
-They supply test files to the camera picker. Before a production rollout,
+Run `npx playwright test --project="Duo WebKit"` to check the shortcuts
+and draft retention across cover and unfolded layouts. These tests supply
+test files to the camera picker. Before a production rollout,
 check the rear camera on a phone, then verify the folder permissions and
 open each link from a test Sheet with a real Google account.
 

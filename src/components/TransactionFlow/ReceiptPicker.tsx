@@ -1,6 +1,6 @@
 import { Dialog, DialogBackdrop, DialogPanel, DialogTitle } from "@headlessui/react";
-import { AlertCircle, Camera, Crop, FileText, Image as ImageIcon, Replace, Trash2 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { AlertCircle, Camera, Crop, FileText, Image as ImageIcon, Paperclip, Replace, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { MAX_RECEIPTS, MAX_RECEIPT_BYTES } from "../../lib/receiptDrive";
 import type { ReceiptItem } from "../../lib/receipts";
 import { ReceiptCrop } from "./ReceiptCrop";
@@ -23,19 +23,24 @@ const statusText = {
   uploaded: "Waiting to link",
 };
 
+const cameraSource = { label: "Take photo", icon: Camera, accept: "image/*", camera: true };
 const sources = [
-  { label: "Take photo", icon: Camera, accept: "image/*", camera: true },
+  cameraSource,
   { label: "Photos", icon: ImageIcon, accept: "image/*", camera: false },
   { label: "PDF", icon: FileText, accept: "application/pdf,.pdf", camera: false },
 ];
 
 function ReceiptSource({
   source: { label, icon: Icon, accept, camera },
-  replacing,
+  replacing = false,
+  shortcut = false,
+  disabled,
   onFiles,
 }: {
   source: typeof sources[number];
-  replacing: boolean;
+  replacing?: boolean;
+  shortcut?: boolean;
+  disabled?: boolean;
   onFiles: (files: File[]) => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
@@ -43,17 +48,22 @@ function ReceiptSource({
     <>
       <button
         type="button"
-        className="flex min-h-18 flex-col items-center justify-center gap-2 rounded-2xl border border-border bg-surface text-xs font-medium text-foreground active:bg-muted disabled:opacity-50"
+        aria-label={shortcut ? "Take receipt photo" : undefined}
+        disabled={disabled}
+        className={shortcut
+          ? "grid size-11 shrink-0 place-items-center rounded-full active:bg-muted disabled:opacity-50"
+          : "flex min-h-18 flex-col items-center justify-center gap-2 rounded-2xl border border-border bg-surface text-xs font-medium text-foreground active:bg-muted disabled:opacity-50"}
         onClick={() => input.current?.click()}
       >
         <Icon aria-hidden="true" className="size-5 text-primary" />
-        {label}
+        {!shortcut && label}
       </button>
       <input
         ref={input}
         hidden
         type="file"
-        aria-label={`${label} file`}
+        aria-label={shortcut ? "Quick camera file" : `${label} file`}
+        disabled={disabled}
         accept={accept}
         capture={camera ? "environment" : undefined}
         multiple={!camera && !replacing}
@@ -68,7 +78,7 @@ function ReceiptSource({
 }
 
 export function ReceiptPicker({ value, disabled, syncError, ...props }: ReceiptPickerProps) {
-  const [open, setOpen] = useState(false);
+  const [panel, setPanel] = useState<{ photo?: File }>();
   const count = value.length;
   const failedItem = value.find((item) => item.status === "error");
   const issue = syncError || (failedItem && (failedItem.error || "Receipt sync failed."));
@@ -80,10 +90,10 @@ export function ReceiptPicker({ value, disabled, syncError, ...props }: ReceiptP
         aria-label={issue ? `${label}, receipt sync failed` : label}
         aria-haspopup="dialog"
         disabled={disabled}
-        onClick={() => setOpen(true)}
+        onClick={() => setPanel({})}
         className="relative grid size-11 shrink-0 place-items-center rounded-full text-muted-foreground active:bg-muted disabled:opacity-50"
       >
-        <Camera aria-hidden="true" className="size-5" />
+        <Paperclip aria-hidden="true" className="size-5" />
         {issue && <AlertCircle aria-hidden="true" className="absolute bottom-1 right-0 size-4 rounded-full bg-background text-destructive" />}
         {count > 0 && (
           <span className="absolute right-0 top-0 min-w-4 rounded-full bg-primary px-1 text-[10px] font-bold leading-4 text-primary-foreground">
@@ -91,16 +101,23 @@ export function ReceiptPicker({ value, disabled, syncError, ...props }: ReceiptP
           </span>
         )}
       </button>
-      {open && !disabled && (
-        <ReceiptPanel {...props} value={value} syncError={issue} onClose={() => setOpen(false)} />
+      <ReceiptSource
+        shortcut
+        source={cameraSource}
+        disabled={disabled || count >= MAX_RECEIPTS}
+        onFiles={([photo]) => setPanel({ photo })}
+      />
+      {panel && !disabled && (
+        <ReceiptPanel {...props} value={value} syncError={issue}
+          initialPhoto={panel.photo} onClose={() => setPanel(undefined)} />
       )}
     </>
   );
 }
 
 function ReceiptPanel({
-  value, onChange, onRetry, onClose, syncError,
-}: ReceiptPickerProps & { onClose: () => void }) {
+  value, onChange, onRetry, onClose, syncError, initialPhoto,
+}: ReceiptPickerProps & { onClose: () => void; initialPhoto?: File }) {
   const [replace, setReplace] = useState<ReceiptItem>();
   const [crop, setCrop] = useState<ReceiptItem>();
   const [preview, setPreview] = useState<ReceiptItem>();
@@ -113,16 +130,16 @@ function ReceiptPanel({
     return () => { mounted.current = false; };
   }, []);
 
-  const changeItem = (old: ReceiptItem, next?: ReceiptItem) => {
+  const changeItem = useCallback((old: ReceiptItem, next?: ReceiptItem) => {
     if (!mounted.current) return;
     if (old.driveId) setUnlinked(true);
     setError("");
     onChange(next
       ? value.map((item) => item.id === old.id ? next : item)
       : value.filter((item) => item.id !== old.id));
-  };
+  }, [value, onChange]);
 
-  const importFiles = async (files: File[]) => {
+  const importFiles = useCallback(async (files: File[]) => {
     const capacity = replace ? 1 : MAX_RECEIPTS - value.length;
     if (files.length > capacity) {
       setError(`Choose up to ${capacity} more ${capacity === 1 ? "file" : "files"}.`);
@@ -148,7 +165,17 @@ function ReceiptPanel({
     } else if (added.length) {
       onChange([...value, ...added]);
     }
-  };
+  }, [value, onChange, replace, changeItem]);
+
+  // Only mount the panel after capture, so cancelling the native camera leaves
+  // the transaction untouched. Consume the file once, including in Strict Mode.
+  const pendingPhoto = useRef(initialPhoto);
+  useEffect(() => {
+    const photo = pendingPhoto.current;
+    if (!photo) return;
+    pendingPhoto.current = undefined;
+    void importFiles([photo]);
+  }, [importFiles]);
 
   const dismiss = () => {
     if (busy) return;
